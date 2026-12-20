@@ -30,7 +30,7 @@ The user approved and merged the desktop feedback fixes onto `main` (`29920b4`):
 for each track artist or featured collaboration. Artist spelling, variants,
 featured performers, and special editions can also clutter browsing.
 
-- **Merged on `main` (schema 16):** library-only album-artist overrides for
+- **Merged on `main` (schema 16; `main` is now at schema 17):** library-only album-artist overrides for
   selected tracks with preview and restore, plus conservative on-demand
   **Find split albums** suggestions with streamlined explicit review and
   approval. Audio files, original track credits, active queue, playlists,
@@ -46,19 +46,13 @@ featured performers, and special editions can also clutter browsing.
     large-library, and interaction tests across album/artist views, search,
     queue creation, and Home.
 
-## 3. Safe track removal
+## 3. Safe track removal (merged on `main`: `662a051`, `c479fe4`, `a08cd95`)
 
-- Design a confirmation dialog with **Also move the audio file to Trash**
-  unchecked by default; cover single and multiple selections.
-- Library-only removal needs a durable exclusion so rescans do not re-add the
-  track. Decide how users can undo or restore exclusions.
-- Define and explain consequences for queue entries, playlists, favorites and
-  listening history before implementing. Preserve history wherever possible;
-  never reset end-user metrics as a shortcut.
-- Use a reversible desktop Trash operation, never permanent deletion by
-  default. Test partial failures, missing files, overlapping sources and
-  rescans; do not silently remove a library entry if its requested file move
-  failed.
+Shipped on `main` (schema 17 `library_exclusions`, `HideTrackDialog.qml`, `HiddenTracksDialog.qml`, and optional Desktop Trash):
+
+- Confirmation dialog with **Also move the audio file to Trash** unchecked by default for single and multi-track selections.
+- Durable path-based `library_exclusions` so rescans do not re-add hidden tracks, with restoration and availability states (`available`, `missing_file`, `no_source`).
+- Preserves queue entries, playback, playlists, Favorites, and listening history; refuses symlinks and path-change races; never silently hides a track whose Trash move failed. See [reversible library exclusions](LIBRARY_EXCLUSIONS.md).
 
 ## 4. Trustworthy listening signals and metadata
 
@@ -89,41 +83,10 @@ next import or app exit. Errors may contain IDs or private links; some failures
 may have no useful title. If the user wants persistent history, design retention,
 privacy, clear/delete controls and failure limits explicitly before storing it.
 
-## 7. Playback favorites and context actions
+## 7. Playback favorites and context actions (merged on `main`: `83cc7a6`)
 
-- Make it easy to favorite or unfavorite the current track directly from
-  playback, considering the bottom player bar and Now Playing pane.
-- Provide appropriate right-click context actions for the current track and
-  other playback surfaces. Review existing actions first so they remain
-  consistent with the library rather than duplicating or mislabeling them.
-- Keep favorite state synchronized across playback, the library and Home;
-  handle no current track and tracks removed from the library safely.
-- Test mouse and keyboard operation, accessible labels, theme contrast, and
-  queue and playback preservation.
+Shipped on `main`: direct favorite/unfavorite toggle and consistent right-click context actions on the bottom player bar and Now Playing pane, synchronized across playback, library, and Home with keyboard access and safe handling of missing/hidden tracks.
 
-## 8. Library management and duplicate review
+## 8. Library management and duplicate review (merged on `main`: `e814a6a`, `c479fe4`, `a08cd95`)
 
-Consider a dedicated Library Management area that brings together split-album
-suggestions, duplicate review, and safe removal without crowding normal
-listening. Decide its navigation and appearance with the user.
-
-- The existing Duplicates view matches case-insensitive title and artist only.
-  It identifies candidates, not necessarily duplicate files or recordings.
-  Live versions, remasters, edits, and missing metadata can produce misleading
-  matches; never treat the existing filter as permission to remove files.
-- Design review groups that explain why tracks match and show useful
-  differences such as album, duration, format, bitrate, file size and path.
-  Distinguish verified byte-identical files from metadata-only candidates;
-  different encodings of the same recording are not necessarily byte-identical.
-- Offer a suggested copy to keep with a transparent reason, but allow the user
-  to change it. Consider reversible library-only hiding with an undo/restore
-  view before any removal. Hidden tracks must not silently reappear on rescan.
-- Any bulk hide or removal must show exactly what will happen and require
-  explicit approval. Moving audio files to Trash is optional and off by
-  default; do not permanently delete them. Handle missing files, partial
-  failures, links, overlapping sources and races without silently losing data.
-- Define how hidden or removed copies interact with playlists, the active
-  queue, favorites and listening history before implementation. Never discard
-  end-user metrics or silently combine histories.
-- Keep expensive verification opt-in, cancellable, local and off the UI
-  thread; measure performance on large libraries and avoid unnecessary reads.
+Shipped on `main`: grouped duplicate review with differentiating metadata, transparent keep suggestions, opt-in cancellable off-UI-thread SHA-256 verification, atomic bulk library-only hide, optional reversible Desktop Trash (off by default), and a unified Library Management area bringing together Split albums, Duplicate review, and Hidden tracks.

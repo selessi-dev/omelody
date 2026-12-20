@@ -1,7 +1,7 @@
 # Reversible library exclusions
 
-This document records the agreed first slice and its implementation constraints.
-It does not describe a feature that is already available.
+This document describes Omelody's reversible library exclusions, duplicate
+review, and optional Desktop Trash behavior (shipped on `main`, SQLite schema 17).
 
 ## User-facing contract
 
@@ -69,11 +69,14 @@ Run `./bin/build` and `./bin/test` before considering the slice ready for
 in-app testing. Only install the tested build when ready and without
 interrupting an active import.
 
-## Later work
+## Duplicate review & optional Desktop Trash (shipped)
 
-Duplicate review presents metadata matches as candidates, not proof of
-identical files or recordings. File verification and bulk actions are separate
-work. A future optional desktop Trash operation requires explicit consent, is
-off by default, and must handle missing files, links, races and partial
-failures without silently hiding a track whose requested move failed. Permanent
-deletion is outside this slice.
+- **Duplicate review (`e814a6a`, `c479fe4`)**: Presents metadata matches as
+  candidates with differentiating metadata and transparent keep suggestions.
+  Opt-in, cancellable, off-UI-thread SHA-256 verification distinguishes
+  byte-identical files from metadata-only matches.
+- **Optional Desktop Trash (`a08cd95`)**: Available via an opt-in checkbox
+  (unchecked by default) in single/multi-track hide and duplicate review flows.
+  Uses `QFile::moveToTrash()` (never permanent deletion), refuses symlinks,
+  missing files, and path-change races, never silently hides a track whose
+  requested Trash move failed, and surfaces per-track partial failures clearly.

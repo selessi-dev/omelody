@@ -29,7 +29,7 @@ be reliably distinguished by this model.
 
 ## Find split albums
 
-In the Albums view, **Find split albums** checks the local library on a
+In the Albums view or the **Library management** workspace, **Find split albums** checks the local library on a
 background worker and proposes likely splits for explicit review. The first
 version looks for the same exact, known album title with a plain main-artist
 track and other tracks credited as `Main artist, Guest`. It skips ambiguous
