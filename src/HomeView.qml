@@ -50,6 +50,8 @@ Item {
     signal browseRequested()
     signal albumRequested(string title, string artist)
     signal genreRequested(string tag)
+    signal nowPlayingRequested()
+    signal lyricsRequested()
     property bool customizing: false
     readonly property var preferences: backend.homePreferences
     readonly property bool compact: preferences.density === "compact"
@@ -330,8 +332,20 @@ Item {
             spacing: 22
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 8
-                Item { Layout.fillWidth: true }
+                spacing: 12
+                Label {
+                    objectName: "homeSelectionNotice"
+                    visible: !root.allSectionsHidden && backend.homeRecommendationsState === "ready"
+                    text: qsTr("Home shows limited selections; earlier visible sections take priority. Rediscovery and Daily Mix use samples.")
+                    color: root.secondaryText
+                    font.pixelSize: 12
+                    wrapMode: Text.WordWrap
+                    Layout.fillWidth: true
+                }
+                Item {
+                    visible: !(!root.allSectionsHidden && backend.homeRecommendationsState === "ready")
+                    Layout.fillWidth: true
+                }
                 SleekButton {
                     objectName: "homeRefreshButton"
                     text: backend.homeRecommendationsState === "error" ? qsTr("Retry") : qsTr("Refresh")
@@ -454,14 +468,6 @@ Item {
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
             }
-            Label {
-                objectName: "homeSelectionNotice"
-                visible: !root.allSectionsHidden && backend.homeRecommendationsState === "ready"
-                text: qsTr("Home shows limited selections; earlier visible sections take priority. Rediscovery and Daily Mix use samples.")
-                color: root.secondaryText
-                wrapMode: Text.WordWrap
-                Layout.fillWidth: true
-            }
             Repeater {
                 model: root.displayedSections()
                 delegate: ColumnLayout {
@@ -473,35 +479,177 @@ Item {
                     Layout.fillWidth: true
                     spacing: 10
                     Rectangle {
+                        id: heroCard
                         visible: modelData.id === "continue" && root.continueAvailable
+                        readonly property color heroAccent: backend.currentArtworkAccent !== "" ? backend.currentArtworkAccent : root.appAccent
                         Layout.fillWidth: true
-                        implicitHeight: root.compact ? 80 : 110
-                        radius: 12
+                        implicitHeight: heroRow.implicitHeight + (root.compact ? 22 : 32)
+                        radius: 14
                         color: root.panelColor
-                        RowLayout {
+                        border.width: 1
+                        border.color: Qt.alpha(heroAccent, 0.28)
+                        clip: true
+
+                        Rectangle {
                             anchors.fill: parent
-                            anchors.margins: root.compact ? 8 : 15
-                            spacing: 14
-                            CoverArt { Layout.preferredWidth: root.compact ? 56 : 78; Layout.preferredHeight: Layout.preferredWidth; artworkUrl: backend.currentArtworkUrl; accentColor: backend.currentArtworkAccent }
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0.0; color: Qt.alpha(heroCard.heroAccent, 0.16) }
+                                GradientStop { position: 0.55; color: Qt.alpha(heroCard.heroAccent, 0.04) }
+                                GradientStop { position: 1.0; color: "transparent" }
+                            }
+                        }
+
+                        RowLayout {
+                            id: heroRow
+                            anchors.fill: parent
+                            anchors.margins: root.compact ? 11 : 16
+                            spacing: 18
+
+                            CoverArt {
+                                Layout.preferredWidth: root.compact ? 68 : 96
+                                Layout.preferredHeight: Layout.preferredWidth
+                                artworkUrl: backend.currentArtworkUrl
+                                accentColor: backend.currentArtworkAccent
+                                fallbackAccent: root.appAccent
+                                cornerRadius: 10
+                                glyphSize: 32
+                                decodeSize: 200
+                                HoverHandler { cursorShape: Qt.PointingHandCursor }
+                                TapHandler { onTapped: root.nowPlayingRequested() }
+                            }
+
                             ColumnLayout {
                                 Layout.fillWidth: true
-                                Label { text: qsTr("CONTINUE LISTENING"); color: root.panelSecondaryText; font.pixelSize: 10; font.bold: true; font.letterSpacing: 1; horizontalAlignment: Text.AlignLeft; Layout.fillWidth: true }
-                                Label { text: backend.currentTitle; color: root.appForeground; font.pixelSize: 16; font.bold: true; elide: Text.ElideRight; horizontalAlignment: Text.AlignLeft; Layout.fillWidth: true }
-                                Label { text: backend.currentArtist; color: root.panelSecondaryText; elide: Text.ElideRight; horizontalAlignment: Text.AlignLeft; Layout.fillWidth: true }
-                            }
-                            SleekButton {
-                                objectName: "homeResumeButton"
-                                text: backend.playing ? qsTr("Pause") : qsTr("Resume")
-                                iconName: backend.playing ? "pause" : "play"
-                                variant: "primary"
-                                focusPolicy: Qt.TabFocus
-                                activeFocusOnTab: true
-                                accentColor: root.appAccent
-                                accentForeground: root.appAccentForeground
-                                foregroundColor: root.appForeground
-                                mutedColor: root.mutedColor
-                                reducedMotion: root.reducedMotion
-                                onClicked: backend.playing ? backend.pausePlayback() : backend.resumePlayback()
+                                spacing: 5
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    Label {
+                                        text: backend.playing ? qsTr("NOW PLAYING") : qsTr("CONTINUE LISTENING")
+                                        color: root.appAccent
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                        font.letterSpacing: 1
+                                    }
+                                    Rectangle {
+                                        visible: backend.currentAudioBadge !== ""
+                                        radius: 8
+                                        color: Qt.alpha(root.appForeground, 0.08)
+                                        implicitWidth: heroCodecLbl.implicitWidth + 12
+                                        implicitHeight: 18
+                                        Label {
+                                            id: heroCodecLbl
+                                            anchors.centerIn: parent
+                                            text: backend.currentAudioBadge
+                                            font.pixelSize: 9
+                                            font.bold: true
+                                            color: root.panelSecondaryText
+                                        }
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                }
+
+                                Label {
+                                    text: backend.currentTitle
+                                    color: root.appForeground
+                                    font.pixelSize: root.compact ? 16 : 20
+                                    font.bold: true
+                                    elide: Text.ElideRight
+                                    horizontalAlignment: Text.AlignLeft
+                                    Layout.fillWidth: true
+                                }
+
+                                Label {
+                                    text: backend.currentAlbum !== ""
+                                          ? (backend.currentArtist + " · " + backend.currentAlbum)
+                                          : backend.currentArtist
+                                    color: root.panelSecondaryText
+                                    font.pixelSize: 13
+                                    elide: Text.ElideRight
+                                    horizontalAlignment: Text.AlignLeft
+                                    Layout.fillWidth: true
+                                }
+
+                                Flow {
+                                    Layout.fillWidth: true
+                                    Layout.topMargin: 4
+                                    spacing: 8
+
+                                    SleekButton {
+                                        objectName: "homeResumeButton"
+                                        text: backend.playing ? qsTr("Pause") : qsTr("Resume")
+                                        iconName: backend.playing ? "pause" : "play"
+                                        variant: "primary"
+                                        focusPolicy: Qt.TabFocus
+                                        activeFocusOnTab: true
+                                        accentColor: root.appAccent
+                                        accentForeground: root.appAccentForeground
+                                        foregroundColor: root.appForeground
+                                        mutedColor: root.mutedColor
+                                        reducedMotion: root.reducedMotion
+                                        onClicked: backend.playing ? backend.pausePlayback() : backend.resumePlayback()
+                                    }
+
+                                    SleekButton {
+                                        objectName: "homeHeroOpenPlayer"
+                                        text: qsTr("Open player")
+                                        iconName: "queue"
+                                        variant: "subtle"
+                                        focusPolicy: Qt.TabFocus
+                                        activeFocusOnTab: true
+                                        accentColor: root.appAccent
+                                        accentForeground: root.appAccentForeground
+                                        foregroundColor: root.appForeground
+                                        mutedColor: root.mutedColor
+                                        reducedMotion: root.reducedMotion
+                                        onClicked: root.nowPlayingRequested()
+                                    }
+
+                                    SleekButton {
+                                        text: qsTr("Lyrics")
+                                        iconName: "lyrics"
+                                        variant: "subtle"
+                                        focusPolicy: Qt.TabFocus
+                                        activeFocusOnTab: true
+                                        accentColor: root.appAccent
+                                        accentForeground: root.appAccentForeground
+                                        foregroundColor: root.appForeground
+                                        mutedColor: root.mutedColor
+                                        reducedMotion: root.reducedMotion
+                                        onClicked: root.lyricsRequested()
+                                    }
+
+                                    SleekButton {
+                                        visible: backend.currentAlbum !== ""
+                                        text: qsTr("Go to album")
+                                        variant: "subtle"
+                                        focusPolicy: Qt.TabFocus
+                                        activeFocusOnTab: true
+                                        accentColor: root.appAccent
+                                        accentForeground: root.appAccentForeground
+                                        foregroundColor: root.appForeground
+                                        mutedColor: root.mutedColor
+                                        reducedMotion: root.reducedMotion
+                                        onClicked: root.albumRequested(backend.currentAlbum, backend.currentArtist)
+                                    }
+
+                                    SleekIconButton {
+                                        width: 32
+                                        height: 32
+                                        enabled: backend.currentTrackInLibrary
+                                        focusPolicy: Qt.TabFocus
+                                        iconName: backend.currentTrackFavorite ? "heart-filled" : "heart"
+                                        active: backend.currentTrackFavorite
+                                        tooltipText: active ? qsTr("Remove from favorites") : qsTr("Add to favorites")
+                                        accentColor: root.appAccent
+                                        foregroundColor: root.appForeground
+                                        mutedColor: root.mutedColor
+                                        reducedMotion: root.reducedMotion
+                                        onClicked: backend.toggleFavorite(backend.currentTrackId)
+                                    }
+                                }
                             }
                         }
                     }

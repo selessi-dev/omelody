@@ -248,6 +248,7 @@ ApplicationWindow {
         miniWindow.show()
         miniWindow.raise()
         miniWindow.requestActivate()
+        backend.pinMiniPlayerWindow()
         win.hide()
     }
 
@@ -2679,6 +2680,14 @@ ApplicationWindow {
                                         backend.browseGenre("")
                                         win.selectView(0)
                                     }
+                                    onNowPlayingRequested: {
+                                        if (!win.nowPlayingOpen)
+                                            win.toggleNowPlaying()
+                                    }
+                                    onLyricsRequested: {
+                                        if (!win.lyricsOpen)
+                                            win.toggleLyrics()
+                                    }
                                 }
                             }
                             Loader {
@@ -4763,35 +4772,6 @@ ApplicationWindow {
                     }
                 }
 
-                // Now Playing Detail Pane (lazily instantiated on demand)
-                Loader {
-                    id: nowPlayingPaneLoader
-                    objectName: "nowPlayingPane"
-                    active: win.nowPlayingOpen && !win.fullscreenVisualizer
-                    visible: active
-                    Layout.preferredWidth: win.rightPaneWidth
-                    Layout.fillHeight: true
-                    Behavior on Layout.preferredWidth { NumberAnimation { duration: win.uiAnimMs; easing.type: Easing.OutCubic } }
-
-                    sourceComponent: NowPlayingPane {
-                        id: nowPlayingPaneItem
-                        anchors.fill: parent
-                        panelColor: win.panelColor
-                        surfaceColor: win.surfaceColor
-                        borderColor: win.borderColor
-                        appAccent: win.appAccent
-                        appForeground: win.appForeground
-                        mutedColor: win.mutedColor
-                        Component.onCompleted: if (!backend.reducedMotion) npFadeAnim.restart()
-                        NumberAnimation { id: npFadeAnim; target: nowPlayingPaneItem; property: "opacity"; from: 0.0; to: 1.0; duration: 160; easing.type: Easing.OutCubic }
-                        onCloseRequested: win.nowPlayingOpen = false
-                        onOpenLyricsRequested: win.toggleLyrics()
-                        onOpenEqRequested: eqPopup.open()
-                        onOpenInfoRequested: trackId => trackInfoDialog.openForTrack(trackId)
-                        onContextMenuRequested: win.openCurrentTrackMenu()
-                    }
-                }
-
                 // Queue side pane
                 Rectangle {
                     id: queuePane
@@ -5250,6 +5230,14 @@ ApplicationWindow {
                                     }
                                 }
                             }
+
+                            Label {
+                                visible: backend.hasCurrentTrack
+                                text: win.nowPlayingOpen ? "▾" : "▴"
+                                font.pixelSize: 13
+                                color: win.nowPlayingOpen || npBarHover.hovered ? win.appAccent : win.mutedColor
+                                Layout.rightMargin: 2
+                            }
                         }
                     }
 
@@ -5421,30 +5409,15 @@ ApplicationWindow {
                         }
                     }
 
-                    // Right tools: Now Playing, Lyrics, Mini, EQ, Volume, Queue
+                    // Right tools: spacious stage controls | output & queue
                     RowLayout {
                         Layout.alignment: Qt.AlignRight
-                        spacing: win.compactLayout ? 2 : 4
-
-                        SleekIconButton {
-                            id: nowPlayingBarBtn
-                            Layout.preferredWidth: 30
-                            Layout.preferredHeight: 30
-                            iconName: "nowplaying"
-                            iconSize: 15
-                            active: win.nowPlayingOpen
-                            tooltipText: qsTr("Now playing")
-                            accentColor: win.appAccent
-                            foregroundColor: win.appForeground
-                            mutedColor: win.mutedColor
-                            reducedMotion: backend.reducedMotion
-                            onClicked: win.toggleNowPlaying()
-                        }
+                        spacing: win.compactLayout ? 4 : 8
 
                         SleekIconButton {
                             id: lyricsBarBtn
-                            Layout.preferredWidth: 30
-                            Layout.preferredHeight: 30
+                            Layout.preferredWidth: 34
+                            Layout.preferredHeight: 34
                             iconName: "lyrics"
                             iconSize: 15
                             active: win.lyricsOpen
@@ -5459,8 +5432,8 @@ ApplicationWindow {
                         SleekIconButton {
                             id: visualizerBarBtn
                             objectName: "visualizerBarBtn"
-                            Layout.preferredWidth: 30
-                            Layout.preferredHeight: 30
+                            Layout.preferredWidth: 34
+                            Layout.preferredHeight: 34
                             iconName: "waveform"
                             iconSize: 15
                             active: win.visualizerOpen || win.fullscreenVisualizer
@@ -5473,23 +5446,9 @@ ApplicationWindow {
                         }
 
                         SleekIconButton {
-                            id: miniBarBtn
-                            Layout.preferredWidth: 30
-                            Layout.preferredHeight: 30
-                            iconName: "mini"
-                            iconSize: 15
-                            tooltipText: qsTr("Mini-player")
-                            accentColor: win.appAccent
-                            foregroundColor: win.appAccent
-                            mutedColor: win.mutedColor
-                            reducedMotion: backend.reducedMotion
-                            onClicked: win.toggleMiniPlayer()
-                        }
-
-                        SleekIconButton {
                             id: eqBarBtn
-                            Layout.preferredWidth: 30
-                            Layout.preferredHeight: 30
+                            Layout.preferredWidth: 34
+                            Layout.preferredHeight: 34
                             iconName: "eq"
                             iconSize: 15
                             active: backend.eqEnabled
@@ -5502,9 +5461,30 @@ ApplicationWindow {
                         }
 
                         SleekIconButton {
+                            id: miniBarBtn
+                            Layout.preferredWidth: 34
+                            Layout.preferredHeight: 34
+                            iconName: "mini"
+                            iconSize: 15
+                            tooltipText: qsTr("Mini-player")
+                            accentColor: win.appAccent
+                            foregroundColor: win.appAccent
+                            mutedColor: win.mutedColor
+                            reducedMotion: backend.reducedMotion
+                            onClicked: win.toggleMiniPlayer()
+                        }
+
+                        Rectangle {
+                            visible: !win.compactLayout
+                            Layout.preferredWidth: 1
+                            Layout.preferredHeight: 18
+                            color: win.borderColor
+                        }
+
+                        SleekIconButton {
                             id: muteBtn
-                            Layout.preferredWidth: 30
-                            Layout.preferredHeight: 30
+                            Layout.preferredWidth: 34
+                            Layout.preferredHeight: 34
                             iconName: backend.muted || backend.volume <= 0.001 ? "volume-muted" : "volume"
                             iconSize: 15
                             tooltipText: backend.muted ? qsTr("Unmute") : qsTr("Mute")
@@ -5517,9 +5497,9 @@ ApplicationWindow {
 
                         SleekSlider {
                             id: volumeSlider
-                            Layout.preferredWidth: win.compactLayout ? 60 : 86
-                            Layout.maximumWidth: 96
-                            Layout.minimumWidth: 52
+                            Layout.preferredWidth: win.compactLayout ? 64 : 96
+                            Layout.maximumWidth: 104
+                            Layout.minimumWidth: 56
                             accentColor: win.appAccent
                             trackColor: Qt.alpha(win.appForeground, 0.16)
                             from: 0
@@ -5533,13 +5513,13 @@ ApplicationWindow {
                             id: queueBtn
                             objectName: "queueBtn"
                             variant: "pill"
-                            active: win.queueOpen
+                            active: win.queueOpen || win.nowPlayingOpen
                             iconName: "queue"
                             iconSize: 13
                             text: String(backend.queueModel.count)
-                            implicitHeight: 28
+                            implicitHeight: 30
                             fontSize: 11
-                            horizontalPadding: 10
+                            horizontalPadding: 11
                             accentColor: win.appAccent
                             accentForeground: win.appAccentForeground
                             foregroundColor: win.appForeground
@@ -5549,6 +5529,65 @@ ApplicationWindow {
                         }
                     }
                 }
+            }
+        }
+
+        // YouTube Music-style expandable Now Playing + Stylized Queue sheet rising smoothly from the bottom player bar
+        Loader {
+            id: nowPlayingPaneLoader
+            objectName: "nowPlayingPane"
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: playerBar.visible ? playerBar.height : 0
+            z: 40
+            active: win.nowPlayingOpen && !win.fullscreenVisualizer
+            visible: active
+
+            sourceComponent: NowPlayingPane {
+                id: nowPlayingPaneItem
+                anchors.fill: parent
+                appBackground: win.appBackground
+                panelColor: win.panelColor
+                surfaceColor: win.surfaceColor
+                borderColor: win.borderColor
+                appAccent: win.appAccent
+                appAccentForeground: win.appAccentForeground
+                appForeground: win.appForeground
+                mutedColor: win.mutedColor
+                compactLayout: win.compactLayout
+                Component.onCompleted: {
+                    if (!backend.reducedMotion) {
+                        npSheetAnim.restart()
+                    }
+                }
+                ParallelAnimation {
+                    id: npSheetAnim
+                    NumberAnimation {
+                        target: nowPlayingPaneItem
+                        property: "opacity"
+                        from: 0.0
+                        to: 1.0
+                        duration: 200
+                        easing.type: Easing.OutCubic
+                    }
+                    NumberAnimation {
+                        target: nowPlayingPaneItem
+                        property: "y"
+                        from: 48
+                        to: 0
+                        duration: 240
+                        easing.type: Easing.OutCubic
+                    }
+                }
+                onCloseRequested: win.nowPlayingOpen = false
+                onOpenLyricsRequested: win.toggleLyrics()
+                onOpenEqRequested: eqPopup.open()
+                onOpenInfoRequested: trackId => trackInfoDialog.openForTrack(trackId)
+                onOpenArtistRequested: artist => win.goToArtist(artist)
+                onOpenAlbumRequested: (title, artist) => win.goToAlbum(title, artist)
+                onContextMenuRequested: win.openCurrentTrackMenu()
             }
         }
     }
@@ -6881,7 +6920,8 @@ ApplicationWindow {
         id: miniWindow
         objectName: "miniWindow"
         transientParent: null
-        title: "Omelody"
+        title: "Omelody Mini"
+        flags: Qt.Window | Qt.WindowStaysOnTopHint
         width: 420
         height: 158
         minimumWidth: 420
