@@ -56,6 +56,11 @@ target_link_libraries(home_recommendations_tests PRIVATE omelody_core)
 target_compile_options(home_recommendations_tests PRIVATE -UNDEBUG)
 add_test(NAME home_recommendations_tests COMMAND home_recommendations_tests)
 
+add_executable(mix_engine_tests tests/mix_engine_tests.cpp)
+target_link_libraries(mix_engine_tests PRIVATE omelody_core)
+target_compile_options(mix_engine_tests PRIVATE -UNDEBUG)
+add_test(NAME mix_engine_tests COMMAND mix_engine_tests)
+
 # `cmake --install build --prefix ~/.local` puts the app in the launcher
 # before it is packaged; a package installs the same files under /usr.
 include(GNUInstallDirs)
