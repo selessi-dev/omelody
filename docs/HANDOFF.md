@@ -4,25 +4,37 @@ This is a stopping-point guide for the next contributor or agent, not a request
 to begin a particular feature without the user's input. Start with the
 [product vision](VISION.md) and [prioritized roadmap](../ROADMAP.md).
 
-## Active work: Audit hardening, Library Management sidebar tab & visual polish (`feat/audit-hardening-and-library-tab`)
+## Active work: `main` clean at `d3ab35a` — next slice prepped (Algorithmic Home Mixes)
 
-A comprehensive audit and hardening cycle has been completed on dedicated feature branch `feat/audit-hardening-and-library-tab` off `main` (`a08cd95`), committed in clean, validated slices ready for user review (not merged to `main` or pushed, and not installed to `~/.local`):
+The comprehensive audit, security/concurrency/i18n hardening, measured performance optimizations, dedicated **Library Management** sidebar tab, visual craft/WCAG polish, and refreshed README/site screenshots are **merged on `main` (`d3ab35a`), pushed to `origin/main`, and installed to `~/.local/bin/omelody`**.
 
-- **Comprehensive Audit Report & Docs Reconciliation (`docs/AUDIT_REPORT.md`)**:
-  - Audited Security, Bugs/Concurrency/i18n, Performance (with measured 10k/50k SQLite baselines), Git/Packaging/CI, Maintainability, and Styling/Accessibility.
-  - Reconciled `docs/DESKTOP_WORK_PLAN.md`, `docs/LIBRARY_EXCLUSIONS.md`, `docs/ALBUM_GROUPING.md`, `README.md`, and `docs/HANDOFF.md` against shipped `main` (SQLite schema 17).
-- **Security, Concurrency, Modal Shortcuts & DA i18n Hardening**:
-  - Switched `NetGuard::prepareRequest()` to `UserVerifiedRedirectPolicy` + `NetGuard::enforceRedirectPolicy()` across `ArtworkFetcher`, `MetadataMatcher`, and `LyricsFetcher`.
-  - Fixed `Backend::~Backend()` `pid > 0` guard before `::kill(-pid, SIGKILL)`, tracked async `QFutureWatcher`s in `ArtworkFetcher`/`MetadataMatcher`/`Backend` destructors, hardened sidecar/scanner/M3U symlink & canonical containment, added `ROLLBACK` on failed `COMMIT` in 7 `Database` methods, and closed `m_db` on `open()` failure.
-  - Added `m_playbackGeneration` guard for queued GStreamer bus messages, fixed `removeSource()` / paused `removeQueueItem()` / `clearQueue()` / `miniWindow.onClosing` / `Mpris::Raise()` / `Mpris::OpenUri()` / iterative missing-file skipping / `createPlaylist()` return ID / centralized `anyModalOpen` modal shortcut guard.
-  - Synchronized all 32 missing Danish YouTube import strings in `src/i18n/da.json` (589/589 parity) and added automated i18n parity & security regression tests.
-- **Measured Performance Optimizations**:
-  - Pre-aggregated `play_history` in heavy rotation (**-42% to -45%** latency at 10k/50k tracks with zero extra indexes), bounded `onThisDayIds()` by `MIN(played_at)`, applied perf pragmas in `Database::openReadOnly()`, removed `NOT EXISTS` from `allTracks()` pre-count, gated full `VisualizerView` on `backend.playing`, added O(1) `m_rowById` lookup in `TrackListModel` and O(1) JS selection map + `cacheBuffer: 640` in `TrackListView`/grids.
-- **Dedicated Library Management Sidebar Tab (`src/LibraryManagementView.qml`)**:
-  - Removed the 3 Library Management pills from the All Songs toolbar and moved **Split albums**, **Duplicate review** (with opt-in SHA-256 verification and Desktop Trash safety), and **Hidden tracks** into a dedicated sidebar tab (`currentView = 6`, shortcut `6`, expanded + collapsed 64px icon-rail support, `home` and `library-manage` icons).
-- **Styling, Visual Craft & Accessibility Polish**:
-  - Fixed WCAG 2.1 linearized relative luminance for `appAccentForeground` and AA-verified `mutedColor` across all themes (`desktop`, `dark`, `amoled`, `light`, custom accents).
-  - Added keyboard focus rings to `SleekButton`, `SleekIconButton`, `SleekSlider`, and `EqualizerPanel`; fixed 2–4px card height clipping across dialogs; fixed semantic red error colors and reduced-motion compliance; visually verified offscreen renders at 1200×760 and 840×640 with zero QML warnings.
+### Next planned slice for the next agent: Local Algorithmic Home Mixes
+The user approved planning the next feature slice: **local algorithmic smart playlists / mixes** on the Home page (inspired by YouTube Music's **Supermix**, **Replay Mix**, and **Discover Mix**), with:
+- Honest **minimum track count** and **minimum listening time** eligibility gates (with legacy play-count fallback).
+- **Skip-aware live adaptive steering** (e.g., skipping Country tracks dynamically shifts the unplayed tail of the active mix toward preferred listening genres, with artist fallback when genre tags are missing).
+- 100% offline/local execution on read-only SQLite snapshots, explainable reasons, `library_exclusions` compliance, and zero mutation of user files or listening metrics.
+
+Read the complete specification and 3-slice implementation plan before coding:
+- [Local Algorithmic Home Mixes spec](discover/ALGORITHMIC_MIXES.md)
+- [Playback outcomes](discover/PLAYBACK_OUTCOMES.md) (schema 13 `completed`/`skipped` semantics)
+- [Data available for local mixes](discover/RECOMMENDATION_DATA.md)
+- [Local Home recommendations](discover/HOME_RECOMMENDATIONS.md)
+
+## Recently shipped on `main` (`d3ab35a`, schema 17)
+
+- **Comprehensive Audit Report & Docs Reconciliation (`505545c`, `b95cb7e`)**:
+  - Added [AUDIT_REPORT.md](AUDIT_REPORT.md) with Security, Bugs/Concurrency/i18n, Performance (10k/50k measured baselines), Git/Packaging/CI, Maintainability, and Styling/UX findings + before/after validation.
+  - Reconciled `DESKTOP_WORK_PLAN.md`, `LIBRARY_EXCLUSIONS.md`, `ALBUM_GROUPING.md`, `README.md`, and `HANDOFF.md`.
+- **Security, Concurrency, Modal Shortcuts & DA i18n Hardening (`99c7d76`)**:
+  - `NetGuard` `UserVerifiedRedirectPolicy` + `enforceRedirectPolicy()`, `Backend::~Backend()` `pid > 0` guard, async `QFutureWatcher` destructor cleanup, sidecar/scanner/M3U symlink & canonical containment, `ROLLBACK` on failed `COMMIT`, and `Database::open()` cleanup.
+  - `AudioEngine` `m_playbackGeneration` guard on queued GStreamer bus messages, `removeSource()` / paused `removeQueueItem()` / `clearQueue()` / `miniWindow.onClosing` / `Mpris::Raise()` & `OpenUri()` / iterative missing-file skipping / `createPlaylist()` return ID / centralized `anyModalOpen`.
+  - Synchronized all 32 missing Danish YouTube import strings (`da.json` 589/589 parity) + automated `i18nCatalogParityAndSecurityGuards` CTest.
+- **Measured Performance Optimizations (`4352247`)**:
+  - Pre-aggregated `play_history` in heavy rotation (**-42% to -45%** latency at 10k/50k tracks), bounded `onThisDayIds()` by `MIN(played_at)`, added perf pragmas to `Database::openReadOnly()`, removed `NOT EXISTS` pre-count in `allTracks()`, gated full `VisualizerView` on `backend.playing`, added O(1) `m_rowById` in `TrackListModel` and O(1) JS selection lookup + `cacheBuffer: 640`.
+- **Dedicated Library Management Sidebar Tab (`11cfdb2`)**:
+  - Moved Split albums, Duplicate review (with opt-in SHA-256 verification and Trash safety), and Hidden tracks into [LibraryManagementView.qml](../src/LibraryManagementView.qml) (`currentView = 6`, shortcut `6`, expanded + collapsed 64px icon-rail support, hidden count badge) and removed the 3 cluttered pills from the All Songs toolbar.
+- **Styling, WCAG Contrast, CoverArt Clip Fix & Refreshed Screenshots (`a509969`, `d3ab35a`)**:
+  - Fixed WCAG 2.1 luminance for `appAccentForeground` and AA-verified `mutedColor`, added keyboard focus rings (`SleekButton`, `SleekIconButton`, `SleekSlider`, `EqualizerPanel`), fixed dialog card clipping and semantic red error colors, fixed `CoverArt.qml` / `playerBar` offscreen icon bleed, and refreshed all 4 README/site screenshots (`docs/{library,albums,lyrics,stats}.png`).
 
 ## Previously completed on `main` (`a08cd95`, schema 17)
 
@@ -127,10 +139,9 @@ backward-compatible migrations remain important.
 The current user-feedback priorities and planned slices are tracked in
 [desktop work plan](DESKTOP_WORK_PLAN.md).
 
-1. Review and test `feat/audit-hardening-and-library-tab` (audit report, security/bug/perf/i18n fixes, dedicated Library Management sidebar tab, and visual polish); merge to `main` and install to `~/.local` once approved (confirming no active import via `pgrep -af "/omelody$"`).
-2. With user approval, prune the stale `omelody-youtube-playlist-import` worktree metadata and clean up already-merged local/remote feature branches (`feat/library-*`, `feat/playback-favorites-context`, `feat/youtube-playlist-import`). Keep `archive/tauri-prototype` and `feat/session-snapshot-foundation`.
-3. Prepare the next release (`v1.1.0`): reconcile `packaging/omarchy-readiness` into `packaging/PKGBUILD` and `.github/workflows/test.yml` (keeping `yt-dlp`/`ffmpeg` in `optdepends`), replace the PKGBUILD's `SKIP` checksum with a verified release checksum, review public screenshots for privacy/artwork rights, and verify visualizer/icon provenance. Do not remove site assets or `docs/CNAME` without user approval.
-4. Continue profiling real-library UX (cold startup, 100k-track search, and long histories) per [Performance notes](discover/PERFORMANCE.md) before adding heavier indexes or async startup complexity.
+1. **Implement Local Algorithmic Home Mixes** (Supermix, Replay Mix, Discover Mix + skip-aware live genre steering) following [ALGORITHMIC_MIXES.md](discover/ALGORITHMIC_MIXES.md) in 3 focused slices on a feature branch off `main`: (1) pure `MixEngine` + unit/10k benchmarks, (2) `Backend` Home worker + `MixSessionContext` skip steering, (3) `HomeView.qml` "Made for you" cards, preview sheet, and EN/DA translations.
+2. Prepare the next release (`v1.1.0`): reconcile `packaging/omarchy-readiness` into `packaging/PKGBUILD` and `.github/workflows/test.yml` (keeping `yt-dlp`/`ffmpeg` in `optdepends`), replace the PKGBUILD's `SKIP` checksum with a verified release checksum, and verify visualizer/icon provenance. Do not remove site assets or `docs/CNAME` without user approval.
+3. Continue profiling real-library UX (cold startup, 100k-track search, and long histories) per [Performance notes](discover/PERFORMANCE.md) before adding heavier indexes or async startup complexity.
 
 ## Build, tests and Git
 

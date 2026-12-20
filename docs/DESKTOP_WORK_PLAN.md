@@ -65,13 +65,10 @@ Shipped on `main` (schema 17 `library_exclusions`, `HideTrackDialog.qml`, `Hidde
   private track lists. Document missing/ambiguous signals and conservative
   fallbacks. See [recommendation data](discover/RECOMMENDATION_DATA.md).
 
-## 5. Local algorithmic playlists and Home
+## 5. Local algorithmic playlists and Home (next planned slice)
 
-- Define a small first mix: explain its inputs and selection rules, handle
-  missing tags and no listening history, avoid modifying the queue merely by
-  browsing, and work offline without accounts or telemetry.
-- Test relevance with the user, consistency, failure paths, and performance on
-  large libraries and long histories before adding more mixes.
+- **Spec & phased plan:** See [Local Algorithmic Home Mixes](discover/ALGORITHMIC_MIXES.md) for the full design of **Supermix**, **Replay Mix**, and **Discover Mix** with minimum track/listen-time eligibility gates and **skip-aware live genre steering** (shifting the unplayed queue tail away from skipped genres toward preferred genres, with artist fallback for untagged tracks).
+- Keep every mix 100% offline, explainable, non-destructive (browsing Home never modifies the queue), and profiled on 10k-track / 200k-play histories before shipping.
 - Explore an inviting Home hero combining Continue Listening, artwork and a
   mini-player or subtle visualizer; ensure clear play/pause, keyboard access,
   reduced motion, responsive layouts, and no surprise playback.
