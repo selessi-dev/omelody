@@ -4,9 +4,15 @@ This is a stopping-point guide for the next contributor or agent, not a request
 to begin a particular feature without the user's input. Start with the
 [product vision](VISION.md) and [prioritized roadmap](../ROADMAP.md).
 
-## Active work: `main` at `e6cee83` (v1.1.0 prep, installed locally, 6 commits ahead of `origin/main`)
+## Active work: `main` at `f5814cc` (v1.1.0 polish committed, installed locally, 8 commits ahead of `origin/main`)
 
-All planned slices of **Local Algorithmic Home Mixes**, **Omarchy `omarchy-pkgs` publication prep (v1.1.0)**, the **`selessi.omelody` shell plugin**, **sticky Hyprland mini-player**, **multi-channel visualizer verification**, and the **unified YT Music-style expandable Now Playing + Synced Karaoke Lyrics sheet** are implemented, tested, committed on `main`, and installed to `~/.local/bin/omelody` + `~/.config/omarchy/plugins/selessi.omelody`:
+All planned slices of **Local Algorithmic Home Mixes**, **Omarchy `omarchy-pkgs` publication prep (v1.1.0)**, the **`selessi.omelody` shell plugin**, **sticky Hyprland mini-player**, **multi-channel visualizer verification**, the **unified YT Music-style expandable Now Playing + Synced Karaoke Lyrics + in-pane Visualizer sheet**, **docked Home Player Hero**, and **hardened endless Supermix** are implemented, tested, committed on `main`, and installed to `~/.local/bin/omelody` + `~/.config/omarchy/plugins/selessi.omelody`:
+
+- **Docked Home Player Hero, In-Pane Visualizer, Endless Supermix & UI Polish (`f5814cc`)**:
+  - Locked Home `continue` section to `pinned: true` at index 0 in `Database` and Home customization (`Pinned at top`, visibility still toggleable). On Home with `continue` visible, the bottom `playerBar` collapses (`homePlayerDocked`) into the 2-tier responsive **Home Player Hero** (with **Artwork | Visualizer** segmented selector, live embedded `VisualizerView` + GPU shader, and full controls); scrolling past ~65% (`heroScrolledOut`) hands off cleanly back to the bottom bar.
+  - Added in-pane **Artwork | Visualizer** toggle + live embedded `VisualizerView` (`Next mode` pill, `Fullscreen visualizer` button) inside `NowPlayingPane.qml`; `V` toggles in-place when Now Playing is open.
+  - Added endless Supermix replenishment (`MixEngine::generateContinuationBatch()` + `Backend::ensureMixQueueReplenished()`, low-water 5, batch 15) with bidirectional session steering (`recordMixSessionCompletion`), sliding recency cooldown, artist/album/genre spread, era bridging, and avoided-genre isolation (Replay & Discover stay finite daily mixes).
+  - Fixed sidebar `<` toggle stuck active state (`Qt.TabFocus`), Home skip-refresh layout jump, Import / Import report pill styling, and subtle single-line mix card typography; synced EN/DA catalogs (**635/635**).
 
 - **Local Algorithmic Home Mixes (`7feeb8d`, `b0bd9e9`, `7dad0ce`, `b009c80` — merged & pushed at `b009c80`)**:
   - Pure C++17 `MixEngine` (`src/mixengine.{h,cpp}`) + standalone `mix_engine_tests` (10k tracks / 200k plays benchmark: **10.62 ms/mix** median in batch).
@@ -26,8 +32,8 @@ All planned slices of **Local Algorithmic Home Mixes**, **Omarchy `omarchy-pkgs`
   - Replaced the side-sliding `NowPlayingPane` AND standalone `LyricsPane` overlay with a single animated expandable `NowPlayingPane.qml` rising smoothly from the bottom player bar, featuring hero album art on the left and a stylized **Up next** / **Synced Karaoke Lyrics** tabbed panel on the right (click-to-seek, auto-centering active line, Fetch synced lyrics).
   - Decongested the bottom player bar right cluster (`34×34` targets, `8px` spacing, divider, wider volume slider, `▴`/`▾` expand chevron) and upgraded Home's top focal card with artwork-tinted backdrop and real actions (`Resume`/`Pause`, `Open player`, `Lyrics`, `Go to album`, Favorite).
   - Fixed all pane keybinds (`L`, `N`, `Escape`, `0–6`, `V`, `F`, `Ctrl+F`, `Space`, etc.) and synced EN/DA catalogs (632/632 parity).
-- **Verification:** `./bin/test` passes 100% (`omelody_tests` 81/81, `home_recommendations_tests`, `mix_engine_tests`), `qmllint` clean on edited QML, `desktop-file-validate` OK, `omarchy plugin validate` OK.
-- **Cleanup note:** `src/LyricsPane.qml` is no longer instantiated by `Main.qml` (still in `src/resources.qrc`); remove it once the user confirms they're happy with the unified sheet. Also `main` has 6 unpushed commits ahead of `origin/main` (`e416131..HEAD`).
+- **Verification:** `./bin/test` passes 100% (`omelody_tests`, `home_recommendations_tests`, `mix_engine_tests`), `qmllint` clean on edited QML (`HomeView.qml`, `NowPlayingPane.qml`, `Main.qml`), `desktop-file-validate share/omelody.desktop` OK, `omarchy plugin validate plugin/selessi.omelody` OK, EN/DA catalogs synced (**635/635**).
+- **Cleanup note:** `src/LyricsPane.qml` is no longer instantiated by `Main.qml` (still in `src/resources.qrc`); remove it once the user confirms they're happy with the unified sheet. `main` is ahead of `origin/main` pending blind E2E verification and final `v1.1.0` release.
 
 See the full specification:
 - [Local Algorithmic Home Mixes spec](discover/ALGORITHMIC_MIXES.md)
