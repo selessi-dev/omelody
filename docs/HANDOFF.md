@@ -4,17 +4,25 @@ This is a stopping-point guide for the next contributor or agent, not a request
 to begin a particular feature without the user's input. Start with the
 [product vision](VISION.md) and [prioritized roadmap](../ROADMAP.md).
 
-## Active work: `main` clean at `d3ab35a` — next slice prepped (Algorithmic Home Mixes)
+## Active work: `feat/algorithmic-home-mixes` — Local Algorithmic Home Mixes complete & tested
 
-The comprehensive audit, security/concurrency/i18n hardening, measured performance optimizations, dedicated **Library Management** sidebar tab, visual craft/WCAG polish, and refreshed README/site screenshots are **merged on `main` (`d3ab35a`), pushed to `origin/main`, and installed to `~/.local/bin/omelody`**.
+All 3 planned slices of **Local Algorithmic Home Mixes** (Supermix, Replay Mix, Discover Mix + skip-aware live genre/artist steering) are implemented, tested, and committed on branch `feat/algorithmic-home-mixes` (branched off `main` at `d34e869`):
 
-### Next planned slice for the next agent: Local Algorithmic Home Mixes
-The user approved planning the next feature slice: **local algorithmic smart playlists / mixes** on the Home page (inspired by YouTube Music's **Supermix**, **Replay Mix**, and **Discover Mix**), with:
-- Honest **minimum track count** and **minimum listening time** eligibility gates (with legacy play-count fallback).
-- **Skip-aware live adaptive steering** (e.g., skipping Country tracks dynamically shifts the unplayed tail of the active mix toward preferred listening genres, with artist fallback when genre tags are missing).
-- 100% offline/local execution on read-only SQLite snapshots, explainable reasons, `library_exclusions` compliance, and zero mutation of user files or listening metrics.
+- **Slice 1 — Pure Mix Engine & Benchmarks (`7feeb8d`)**:
+  - Added pure C++17 `MixEngine` (`src/mixengine.{h,cpp}`) operating on caller-owned read-only `sqlite3 *` snapshots with zero QML/GUI dependencies.
+  - Implemented honest minimum-track and listen-time eligibility gates (with legacy play-count fallback), `library_exclusions` pre-filtering, Layer 1 90-day smoothed affinity (`completed` +1.0, `skipped` -0.75, `NULL` 0.0, favorite +0.5), artist diversity caps (max 2 for Supermix/Discover, max 3 for Replay, zero consecutive same-artist), and Layer 2 `adaptQueueTail()` skip-aware genre steering (with artist + decade fallback for untagged libraries).
+  - Added standalone `mix_engine_tests` CTest executable (`tests/mix_engine_tests.cpp`) including a 10,000-track / 200,000-play `openReadOnly()` benchmark (**10.62 ms/mix** median in batch, 30.57 ms single cold pass).
+- **Slice 2 — Backend Integration & Live Session Steering (`b0bd9e9`)**:
+  - Registered `"mixes"` in `home_preferences` (default-visible, customizable/pinnable/reorderable, backward-compatible migration) and added `Database::homeMixes`, `homeMix`, `adaptMixQueueTail`, `tracksByIds`, and atomic `replaceQueueTail`.
+  - Computed mixes on `Backend`'s background read-only Home worker only when `"mixes"` is visible, exposing `homeMixes`, `activeMixId`, `activeMixAdaptation`, `playMix()`, `refreshMix()`, and `saveMixAsPlaylist()`.
+  - Hooked `MixSessionContext` into `Backend`'s skip-classification path (`finishListening` / `nextTrack` / `previousTrack` / `playQueueItem`) to live-adapt only the unplayed queue tail (`index > m_currentIndex`), sync gapless playback, and surface transparent adaptation notices.
+  - Added `algorithmicHomeMixesAndLiveSkipSteering` Backend integration test.
+- **Slice 3 — Home UI, Preview Sheet & EN/DA Localization (`7dad0ce`)**:
+  - Added **"Made for you"** mixes shelf to `src/HomeView.qml` using `PlaylistCollage` (4-cover mosaic), truthful explainable reasons, locked progress cards when below threshold, active playing/adaptation indicators, keyboard focus rings, and a modal Mix Preview sheet (inspect tracks, refresh without mutating queue, save as playlist, or play) wired into `Main.qml`'s `anyModalOpen`.
+  - Synchronized all new EN/DA strings in `src/i18n/{en,da}.json` (629/629 parity) and added offscreen UI test `homeMixesUiCardsAndPreviewSheet` with zero QML warnings.
+- **Verification:** `./bin/test` passes 100% (`omelody_tests` 80/80, `home_recommendations_tests`, `mix_engine_tests`).
 
-Read the complete specification and 3-slice implementation plan before coding:
+See the full specification:
 - [Local Algorithmic Home Mixes spec](discover/ALGORITHMIC_MIXES.md)
 - [Playback outcomes](discover/PLAYBACK_OUTCOMES.md) (schema 13 `completed`/`skipped` semantics)
 - [Data available for local mixes](discover/RECOMMENDATION_DATA.md)
@@ -139,7 +147,7 @@ backward-compatible migrations remain important.
 The current user-feedback priorities and planned slices are tracked in
 [desktop work plan](DESKTOP_WORK_PLAN.md).
 
-1. **Implement Local Algorithmic Home Mixes** (Supermix, Replay Mix, Discover Mix + skip-aware live genre steering) following [ALGORITHMIC_MIXES.md](discover/ALGORITHMIC_MIXES.md) in 3 focused slices on a feature branch off `main`: (1) pure `MixEngine` + unit/10k benchmarks, (2) `Backend` Home worker + `MixSessionContext` skip steering, (3) `HomeView.qml` "Made for you" cards, preview sheet, and EN/DA translations.
+1. Review and merge `feat/algorithmic-home-mixes` into `main`, then install (`cmake --install build --prefix ~/.local`) when the user is ready.
 2. Prepare the next release (`v1.1.0`): reconcile `packaging/omarchy-readiness` into `packaging/PKGBUILD` and `.github/workflows/test.yml` (keeping `yt-dlp`/`ffmpeg` in `optdepends`), replace the PKGBUILD's `SKIP` checksum with a verified release checksum, and verify visualizer/icon provenance. Do not remove site assets or `docs/CNAME` without user approval.
 3. Continue profiling real-library UX (cold startup, 100k-track search, and long histories) per [Performance notes](discover/PERFORMANCE.md) before adding heavier indexes or async startup complexity.
 
