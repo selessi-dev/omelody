@@ -329,6 +329,7 @@ ApplicationWindow {
                                          || youtubeImportDialog.opened || youtubeFailuresDialog.opened
                                          || playlistPickerPopup.opened || eqPopup.opened
                                          || trackInfoDialog.opened || helpPopup.opened
+                                         || (homeViewLoader.item ? homeViewLoader.item.mixPreviewOpen : false)
 
     // Single-key shortcuts are disabled while typing in search, theme hex input, or dialogs.
     readonly property bool typing: searchField.activeFocus || win.settingsHexFocused || win.vizHexFocused
@@ -2657,6 +2658,7 @@ ApplicationWindow {
                                 }
                             }
                             Loader {
+                                id: homeViewLoader
                                 active: win.effectivePage === 7
                                 sourceComponent: HomeView {
                                     appForeground: win.appForeground

@@ -26,6 +26,27 @@ Item {
     property var unplayedAlbums: []
     property var favoriteAlbums: []
     property var suggestedAlbums: []
+    property string previewMixId: ""
+    readonly property bool mixPreviewOpen: mixPreviewPopup.opened
+    readonly property var previewMix: {
+        const list = backend.homeMixes || []
+        for (let i = 0; i < list.length; ++i)
+            if (list[i].id === previewMixId)
+                return list[i]
+        return null
+    }
+    function openMixPreview(mixId) {
+        previewMixId = mixId
+        mixPreviewPopup.open()
+    }
+    function formatTrackDuration(seconds) {
+        if (!seconds || seconds <= 0)
+            return ""
+        const total = Math.floor(seconds)
+        const mins = Math.floor(total / 60)
+        const secs = total % 60
+        return mins + ":" + (secs < 10 ? "0" + secs : secs)
+    }
     signal browseRequested()
     signal albumRequested(string title, string artist)
     signal genreRequested(string tag)
@@ -83,6 +104,7 @@ Item {
     function sectionTitle(id) {
         switch (id) {
         case "continue": return qsTr("Continue listening")
+        case "mixes": return qsTr("Made for you")
         case "recent": return qsTr("Recently played")
         case "added": return qsTr("Recently added")
         case "discover": return qsTr("Rediscover your library")
@@ -101,6 +123,7 @@ Item {
     }
     function sectionDescription(id) {
         switch (id) {
+        case "mixes": return qsTr("Local mixes built from your library and listening history. Refreshing or previewing never changes your queue.")
         case "favorites": return qsTr("Tracks you marked as favorites.")
         case "forgotten": return qsTr("Favorites not played in over 30 days.")
         case "rotation": return qsTr("Most played in the last 30 days, based on recorded plays.")
@@ -135,6 +158,7 @@ Item {
         if ((backend.homeRecommendations[key] || []).length > 0)
             return qsTr("Items in this selection are already shown in earlier Home sections.")
         switch (id) {
+        case "mixes": return qsTr("No local mixes available yet.")
         case "recent": return qsTr("No recorded listening history yet.")
         case "added": return addedPeriod === "all"
                     ? qsTr("No recent additions to show.")
@@ -395,7 +419,7 @@ Item {
                     required property var modelData
                     readonly property string shelfId: modelData.id
                     readonly property bool albumShelf: modelData.id === "unplayedAlbums" || modelData.id === "favoriteAlbums" || modelData.id === "suggestedAlbums"
-                    readonly property var items: modelData.id === "genres" ? (backend.homeRecommendations.genres || []) : modelData.id === "recent" ? root.recent : modelData.id === "added" ? root.added : modelData.id === "onThisDay" ? root.onThisDay : modelData.id === "dailyMix" ? root.dailyMix : modelData.id === "favorites" ? root.favorites : modelData.id === "forgotten" ? root.forgotten : modelData.id === "rotation" ? root.rotationTracks : modelData.id === "discover" ? root.discovery : modelData.id === "unplayedAlbums" ? root.unplayedAlbums : modelData.id === "favoriteAlbums" ? root.favoriteAlbums : modelData.id === "suggestedAlbums" ? root.suggestedAlbums : []
+                    readonly property var items: modelData.id === "mixes" ? (backend.homeMixes || []) : modelData.id === "genres" ? (backend.homeRecommendations.genres || []) : modelData.id === "recent" ? root.recent : modelData.id === "added" ? root.added : modelData.id === "onThisDay" ? root.onThisDay : modelData.id === "dailyMix" ? root.dailyMix : modelData.id === "favorites" ? root.favorites : modelData.id === "forgotten" ? root.forgotten : modelData.id === "rotation" ? root.rotationTracks : modelData.id === "discover" ? root.discovery : modelData.id === "unplayedAlbums" ? root.unplayedAlbums : modelData.id === "favoriteAlbums" ? root.favoriteAlbums : modelData.id === "suggestedAlbums" ? root.suggestedAlbums : []
                     visible: modelData.visible
                     Layout.fillWidth: true
                     spacing: 10
@@ -442,13 +466,181 @@ Item {
                     }
                     Label {
                         objectName: "homeEmpty_" + modelData.id
-                        visible: modelData.id !== "mixes" && modelData.id !== "milestones" && (modelData.id === "continue" ? !root.continueAvailable : root.showSnapshot && items.length === 0)
+                        visible: modelData.id !== "milestones" && (modelData.id === "continue" ? !root.continueAvailable : root.showSnapshot && items.length === 0)
                         text: modelData.id === "continue" ? (backend.hasCurrentTrack ? qsTr("Matching items are already shown in other Home sections.") : qsTr("Nothing to resume yet.")) : root.emptyMessage(modelData.id)
                         color: root.secondaryText
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
                     }
                     Label { visible: modelData.id !== "continue" && root.showSnapshot && items.length > 0 && root.sectionDescription(modelData.id) !== ""; text: root.sectionDescription(modelData.id); color: root.secondaryText; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                    GridLayout {
+                        visible: modelData.id === "mixes" && root.showSnapshot && items.length > 0
+                        Layout.fillWidth: true
+                        columns: width >= 840 ? 3 : (width >= 540 ? 2 : 1)
+                        columnSpacing: 12
+                        rowSpacing: 12
+                        Repeater {
+                            model: shelfId === "mixes" ? items : []
+                            delegate: Rectangle {
+                                id: mixCard
+                                required property var modelData
+                                readonly property bool isEligible: Boolean(modelData.eligible)
+                                readonly property bool isActiveMix: backend.activeMixId === modelData.id
+                                readonly property string mixAccent: modelData.accent || root.appAccent
+                                objectName: "homeMixCard_" + modelData.id
+                                Layout.fillWidth: true
+                                implicitHeight: mixCardLayout.implicitHeight + (root.compact ? 20 : 26)
+                                radius: 12
+                                color: mixCardHover.hovered && isEligible ? root.surfaceColor : root.panelColor
+                                border.width: activeFocus ? 2 : (isActiveMix ? 1.5 : 1)
+                                border.color: activeFocus || isActiveMix
+                                              ? root.appAccent
+                                              : Qt.alpha(root.appForeground, isEligible ? 0.10 : 0.06)
+                                activeFocusOnTab: isEligible
+                                HoverHandler { id: mixCardHover }
+                                Accessible.role: Accessible.Button
+                                Accessible.name: isEligible
+                                                 ? (modelData.title + ". " + modelData.reason)
+                                                 : (modelData.title + ". " + modelData.unlockHint)
+                                Accessible.onPressAction: if (isEligible) root.openMixPreview(modelData.id)
+                                Keys.onReturnPressed: if (isEligible) root.openMixPreview(modelData.id)
+                                Keys.onSpacePressed: if (isEligible) root.openMixPreview(modelData.id)
+                                Keys.onShortcutOverride: function(event) {
+                                    if (event.key === Qt.Key_Space && mixCard.activeFocus)
+                                        event.accepted = true
+                                }
+                                ColumnLayout {
+                                    id: mixCardLayout
+                                    anchors.fill: parent
+                                    anchors.margins: root.compact ? 10 : 13
+                                    spacing: 10
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 12
+                                        PlaylistCollage {
+                                            Layout.preferredWidth: root.compact ? 60 : 78
+                                            Layout.preferredHeight: Layout.preferredWidth
+                                            covers: mixCard.isEligible ? (mixCard.modelData.coverUrls || []) : []
+                                            appAccent: mixCard.mixAccent
+                                            cornerRadius: 8
+                                            opacity: mixCard.isEligible ? 1.0 : 0.55
+                                        }
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 3
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 6
+                                                Label {
+                                                    text: mixCard.modelData.title
+                                                    color: root.appForeground
+                                                    font.pixelSize: 15
+                                                    font.bold: true
+                                                    elide: Text.ElideRight
+                                                    Layout.fillWidth: true
+                                                }
+                                                Rectangle {
+                                                    visible: mixCard.isActiveMix || !mixCard.isEligible
+                                                    radius: 4
+                                                    color: mixCard.isActiveMix
+                                                           ? root.appAccent
+                                                           : Qt.alpha(root.appForeground, 0.09)
+                                                    implicitWidth: badgeLabel.implicitWidth + 10
+                                                    implicitHeight: badgeLabel.implicitHeight + 4
+                                                    Label {
+                                                        id: badgeLabel
+                                                        anchors.centerIn: parent
+                                                        text: mixCard.isActiveMix ? qsTr("Playing") : qsTr("Locked")
+                                                        color: mixCard.isActiveMix
+                                                               ? root.appAccentForeground
+                                                               : (mixCardHover.hovered && mixCard.isEligible ? root.surfaceSecondaryText : root.panelSecondaryText)
+                                                        font.pixelSize: 10
+                                                        font.bold: true
+                                                    }
+                                                }
+                                            }
+                                            Label {
+                                                text: mixCard.modelData.subtitle
+                                                color: mixCardHover.hovered && mixCard.isEligible ? root.surfaceSecondaryText : root.panelSecondaryText
+                                                font.pixelSize: 12
+                                                elide: Text.ElideRight
+                                                Layout.fillWidth: true
+                                            }
+                                            Label {
+                                                objectName: mixCard.isEligible ? ("homeMixReason_" + mixCard.modelData.id) : ("homeMixLocked_" + mixCard.modelData.id)
+                                                text: mixCard.isEligible ? mixCard.modelData.reason : mixCard.modelData.unlockHint
+                                                color: mixCardHover.hovered && mixCard.isEligible ? root.surfaceSecondaryText : root.panelSecondaryText
+                                                font.pixelSize: 11
+                                                wrapMode: Text.WordWrap
+                                                maximumLineCount: 2
+                                                elide: Text.ElideRight
+                                                Layout.fillWidth: true
+                                            }
+                                        }
+                                    }
+                                    Rectangle {
+                                        visible: mixCard.isActiveMix && backend.activeMixAdaptation !== ""
+                                        objectName: "homeMixAdaptation_" + mixCard.modelData.id
+                                        Layout.fillWidth: true
+                                        radius: 6
+                                        color: Qt.alpha(root.appAccent, 0.14)
+                                        border.width: 1
+                                        border.color: Qt.alpha(root.appAccent, 0.35)
+                                        implicitHeight: adaptLabel.implicitHeight + 8
+                                        Label {
+                                            id: adaptLabel
+                                            anchors.fill: parent
+                                            anchors.margins: 4
+                                            leftPadding: 4
+                                            rightPadding: 4
+                                            text: backend.activeMixAdaptation
+                                            color: root.appForeground
+                                            font.pixelSize: 11
+                                            wrapMode: Text.WordWrap
+                                        }
+                                    }
+                                    RowLayout {
+                                        visible: mixCard.isEligible
+                                        Layout.fillWidth: true
+                                        spacing: 8
+                                        Label {
+                                            text: qsTr("%1 tracks").arg(mixCard.modelData.trackCount || 0)
+                                            color: mixCardHover.hovered ? root.surfaceSecondaryText : root.panelSecondaryText
+                                            font.pixelSize: 11
+                                            Layout.fillWidth: true
+                                        }
+                                        SleekButton {
+                                            objectName: "homeMixPreview_" + mixCard.modelData.id
+                                            text: qsTr("Preview")
+                                            variant: "subtle"
+                                            focusPolicy: Qt.StrongFocus
+                                            activeFocusOnTab: true
+                                            accentColor: root.appAccent
+                                            accentForeground: root.appAccentForeground
+                                            foregroundColor: root.appForeground
+                                            mutedColor: root.mutedColor
+                                            reducedMotion: root.reducedMotion
+                                            onClicked: root.openMixPreview(mixCard.modelData.id)
+                                        }
+                                        SleekButton {
+                                            objectName: "homeMixPlay_" + mixCard.modelData.id
+                                            text: qsTr("Play")
+                                            iconName: "play"
+                                            variant: "primary"
+                                            focusPolicy: Qt.StrongFocus
+                                            activeFocusOnTab: true
+                                            accentColor: root.appAccent
+                                            accentForeground: root.appAccentForeground
+                                            foregroundColor: root.appForeground
+                                            mutedColor: root.mutedColor
+                                            reducedMotion: root.reducedMotion
+                                            onClicked: backend.playMix(mixCard.modelData.id)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     ColumnLayout {
                         id: milestonePanel
                         objectName: modelData.id === "milestones" ? "homeMilestones" : ""
@@ -494,7 +686,7 @@ Item {
                         columnSpacing: 10
                         rowSpacing: 10
                         Repeater {
-                            model: shelfId === "genres" ? [] : items
+                            model: (shelfId === "genres" || shelfId === "mixes") ? [] : items
                             delegate: Rectangle {
                                 id: card
                                 required property var modelData
@@ -563,6 +755,221 @@ Item {
                 }
             }
             Button { objectName: "homeBrowseButton"; text: qsTr("Browse all songs"); onClicked: root.browseRequested() }
+        }
+    }
+
+    Popup {
+        id: mixPreviewPopup
+        objectName: "homeMixPreviewPopup"
+        parent: Overlay.overlay
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        width: Math.min(620, parent ? Math.max(320, parent.width - 48) : 620)
+        height: Math.min(560, parent ? Math.max(300, parent.height - 64) : 560)
+        x: parent ? Math.round((parent.width - width) / 2) : 0
+        y: parent ? Math.round((parent.height - height) / 2) : 0
+        padding: 20
+
+        background: Rectangle {
+            radius: 14
+            color: root.panelColor
+            border.width: 1
+            border.color: Qt.alpha(root.appForeground, 0.14)
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 14
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 14
+                PlaylistCollage {
+                    Layout.preferredWidth: 64
+                    Layout.preferredHeight: 64
+                    covers: root.previewMix ? (root.previewMix.coverUrls || []) : []
+                    appAccent: root.previewMix && root.previewMix.accent ? root.previewMix.accent : root.appAccent
+                    cornerRadius: 8
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 3
+                    Label {
+                        objectName: "homeMixPreviewTitle"
+                        text: root.previewMix ? root.previewMix.title : ""
+                        color: root.appForeground
+                        font.pixelSize: 18
+                        font.bold: true
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                    }
+                    Label {
+                        text: root.previewMix ? root.previewMix.subtitle : ""
+                        color: root.panelSecondaryText
+                        font.pixelSize: 12
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                    }
+                    Label {
+                        text: root.previewMix ? qsTr("%1 tracks").arg(root.previewMix.trackCount || 0) : ""
+                        color: root.panelSecondaryText
+                        font.pixelSize: 11
+                    }
+                }
+                SleekButton {
+                    objectName: "homeMixPreviewClose"
+                    text: qsTr("Close")
+                    variant: "ghost"
+                    focusPolicy: Qt.StrongFocus
+                    activeFocusOnTab: true
+                    accentColor: root.appAccent
+                    accentForeground: root.appAccentForeground
+                    foregroundColor: root.appForeground
+                    mutedColor: root.mutedColor
+                    reducedMotion: root.reducedMotion
+                    onClicked: mixPreviewPopup.close()
+                }
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                radius: 8
+                color: root.surfaceColor
+                implicitHeight: reasonCol.implicitHeight + 16
+                ColumnLayout {
+                    id: reasonCol
+                    anchors.fill: parent
+                    anchors.margins: 8
+                    spacing: 4
+                    Label {
+                        objectName: "homeMixPreviewReason"
+                        text: root.previewMix ? (root.previewMix.eligible ? root.previewMix.reason : root.previewMix.unlockHint) : ""
+                        color: root.surfaceSecondaryText
+                        font.pixelSize: 12
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+                    Label {
+                        visible: root.previewMix !== null && backend.activeMixId === root.previewMix.id && backend.activeMixAdaptation !== ""
+                        text: backend.activeMixAdaptation
+                        color: root.appForeground
+                        font.pixelSize: 12
+                        font.bold: true
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                SleekButton {
+                    objectName: "homeMixPreviewPlay"
+                    text: qsTr("Play mix")
+                    iconName: "play"
+                    variant: "primary"
+                    enabled: root.previewMix !== null && Boolean(root.previewMix.eligible)
+                    focusPolicy: Qt.StrongFocus
+                    activeFocusOnTab: true
+                    accentColor: root.appAccent
+                    accentForeground: root.appAccentForeground
+                    foregroundColor: root.appForeground
+                    mutedColor: root.mutedColor
+                    reducedMotion: root.reducedMotion
+                    onClicked: {
+                        backend.playMix(root.previewMixId)
+                        mixPreviewPopup.close()
+                    }
+                }
+                SleekButton {
+                    objectName: "homeMixPreviewRefresh"
+                    text: qsTr("Refresh mix")
+                    variant: "subtle"
+                    focusPolicy: Qt.StrongFocus
+                    activeFocusOnTab: true
+                    accentColor: root.appAccent
+                    accentForeground: root.appAccentForeground
+                    foregroundColor: root.appForeground
+                    mutedColor: root.mutedColor
+                    reducedMotion: root.reducedMotion
+                    onClicked: backend.refreshMix(root.previewMixId)
+                }
+                SleekButton {
+                    objectName: "homeMixPreviewSave"
+                    text: qsTr("Save as playlist")
+                    variant: "subtle"
+                    enabled: root.previewMix !== null && Boolean(root.previewMix.eligible)
+                    focusPolicy: Qt.StrongFocus
+                    activeFocusOnTab: true
+                    accentColor: root.appAccent
+                    accentForeground: root.appAccentForeground
+                    foregroundColor: root.appForeground
+                    mutedColor: root.mutedColor
+                    reducedMotion: root.reducedMotion
+                    onClicked: backend.saveMixAsPlaylist(root.previewMixId)
+                }
+                Item { Layout.fillWidth: true }
+            }
+            ListView {
+                id: mixTrackList
+                objectName: "homeMixPreviewTracks"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                spacing: 4
+                model: root.previewMix ? (root.previewMix.tracks || []) : []
+                ScrollBar.vertical: ScrollBar { }
+                delegate: Rectangle {
+                    required property var modelData
+                    required property int index
+                    width: mixTrackList.width - 8
+                    height: 48
+                    radius: 8
+                    color: rowHover.hovered ? root.surfaceColor : "transparent"
+                    HoverHandler { id: rowHover }
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+                        spacing: 10
+                        Label {
+                            text: String(index + 1)
+                            color: root.panelSecondaryText
+                            font.pixelSize: 11
+                            Layout.preferredWidth: 22
+                            horizontalAlignment: Text.AlignRight
+                        }
+                        CoverArt {
+                            Layout.preferredWidth: 34
+                            Layout.preferredHeight: 34
+                            artworkUrl: modelData.artwork || ""
+                            accentColor: modelData.accent || root.appAccent
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 1
+                            Label {
+                                text: modelData.title || ""
+                                color: root.appForeground
+                                font.pixelSize: 12
+                                font.bold: true
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                            Label {
+                                text: modelData.genre ? (modelData.artist + " · " + modelData.genre) : (modelData.artist || "")
+                                color: rowHover.hovered ? root.surfaceSecondaryText : root.panelSecondaryText
+                                font.pixelSize: 11
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                        }
+                        Label {
+                            text: root.formatTrackDuration(modelData.duration)
+                            color: rowHover.hovered ? root.surfaceSecondaryText : root.panelSecondaryText
+                            font.pixelSize: 11
+                        }
+                    }
+                }
+            }
         }
     }
 }

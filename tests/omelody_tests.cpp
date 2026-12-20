@@ -5333,6 +5333,115 @@ private slots:
         QVERIFY(backend.activeMixAdaptation().isEmpty());
     }
 
+    void homeMixesUiCardsAndPreviewSheet() {
+        QTemporaryDir dir;
+        QTemporaryDir musicDir;
+        QVERIFY(dir.isValid() && musicDir.isValid());
+
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        Backend backend(dir.path() + "/data", true, false, new FakeFilePicker({}));
+
+        // Seed 26 tracks across 15 artists so mixes can unlock after history is added.
+        QVector<Track> tracks;
+        tracks.reserve(26);
+        for (int i = 1; i <= 26; ++i) {
+            const QString filePath = musicDir.filePath(QStringLiteral("mix_ui_%1.wav").arg(i));
+            QVERIFY(writeSineWav(filePath, 440.0 + i * 4.0, 2.0));
+            Track t;
+            t.path = filePath;
+            t.title = QStringLiteral("UI Song %1").arg(i);
+            t.artist = QStringLiteral("UI Artist %1").arg((i - 1) % 15 + 1);
+            t.album = QStringLiteral("UI Album");
+            t.genre = i <= 14 ? QStringLiteral("Indie") : QStringLiteral("Jazz");
+            t.durationSeconds = 180;
+            t.year = 2023;
+            tracks.append(t);
+        }
+        QString err;
+        QVERIFY(backend.database().reconcileSource(musicDir.path(), tracks, &err).id > 0);
+        backend.scanFolder(musicDir.path());
+        QTRY_VERIFY(!backend.scanning());
+
+        QList<QQmlError> warnings;
+        QQmlApplicationEngine engine;
+        QObject::connect(&engine, &QQmlApplicationEngine::warnings, &engine,
+                         [&](const QList<QQmlError> &list) { warnings.append(list); });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        window->setWidth(1100);
+        window->setHeight(760);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        // Switch to Home view (currentView = 5).
+        window->setProperty("currentView", 5);
+        QQuickItem *home = nullptr;
+        QTRY_VERIFY((home = item(window->contentItem(), "homeView")) != nullptr);
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
+
+        // 1. Before any plays, mixes show honest Locked state and no Play button.
+        QTRY_VERIFY(item(home, "homeMixCard_supermix") != nullptr);
+        auto *lockedLabel = item(home, "homeMixLocked_supermix");
+        QVERIFY(lockedLabel && lockedLabel->isVisible());
+        auto *playBtn = item(home, "homeMixPlay_supermix");
+        QVERIFY(playBtn && !playBtn->isVisible());
+
+        // 2. Add listening history & favorites so all 3 mixes unlock.
+        const QVector<Track> stored = backend.database().allTracks("title", true);
+        for (int i = 0; i < 12; ++i) {
+            qint64 hid = 0;
+            QVERIFY(backend.database().recordPlay(stored[i].id, &err, &hid));
+            QVERIFY(backend.database().finishListening(hid, 180000, "completed", &err));
+            if (i < 5)
+                QVERIFY(backend.database().toggleFavorite(stored[i].id, nullptr, &err));
+        }
+        backend.requestHomeRecommendations();
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
+
+        QTRY_VERIFY(item(home, "homeMixPlay_supermix") != nullptr
+                    && item(home, "homeMixPlay_supermix")->isVisible());
+        QVERIFY(item(home, "homeMixPlay_replay") && item(home, "homeMixPlay_replay")->isVisible());
+        QVERIFY(item(home, "homeMixPlay_discover") && item(home, "homeMixPlay_discover")->isVisible());
+
+        // 3. Open Mix Preview sheet; verify anyModalOpen is true and queue is untouched.
+        auto *previewBtn = item(home, "homeMixPreview_supermix");
+        QVERIFY(previewBtn && previewBtn->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(previewBtn, "click"));
+        QTRY_VERIFY(home->property("mixPreviewOpen").toBool());
+        QVERIFY(window->property("anyModalOpen").toBool());
+        QCOMPARE(backend.queueModel()->rowCount(), 0);
+
+        // 4. Refresh & Save as playlist from inside preview sheet without mutating queue.
+        auto *refreshBtn = item(window->contentItem(), "homeMixPreviewRefresh");
+        auto *saveBtn = item(window->contentItem(), "homeMixPreviewSave");
+        auto *previewPlayBtn = item(window->contentItem(), "homeMixPreviewPlay");
+        QVERIFY(refreshBtn && saveBtn && previewPlayBtn);
+
+        QVERIFY(QMetaObject::invokeMethod(refreshBtn, "click"));
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
+        QCOMPARE(backend.queueModel()->rowCount(), 0);
+
+        const int playlistsBefore = backend.playlistsModel()->rowCount();
+        QVERIFY(QMetaObject::invokeMethod(saveBtn, "click"));
+        QCOMPARE(backend.playlistsModel()->rowCount(), playlistsBefore + 1);
+        QCOMPARE(backend.queueModel()->rowCount(), 0);
+
+        // 5. Play mix from Preview sheet: starts playback, sets activeMixId, and closes sheet.
+        QVERIFY(QMetaObject::invokeMethod(previewPlayBtn, "click"));
+        QTRY_VERIFY(!home->property("mixPreviewOpen").toBool());
+        QCOMPARE(backend.activeMixId(), QString("supermix"));
+        QVERIFY(backend.playing());
+        QVERIFY(backend.queueModel()->rowCount() >= 10);
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(QStringLiteral("Unexpected QML warnings: %1").arg(warnings.size())));
+    }
+
 };
 
 QTEST_MAIN(OmelodyTests)
