@@ -4,23 +4,30 @@ This is a stopping-point guide for the next contributor or agent, not a request
 to begin a particular feature without the user's input. Start with the
 [product vision](VISION.md) and [prioritized roadmap](../ROADMAP.md).
 
-## Active work: `feat/algorithmic-home-mixes` — Local Algorithmic Home Mixes complete & tested
+## Active work: `main` at `e6cee83` (v1.1.0 prep, installed locally, 6 commits ahead of `origin/main`)
 
-All 3 planned slices of **Local Algorithmic Home Mixes** (Supermix, Replay Mix, Discover Mix + skip-aware live genre/artist steering) are implemented, tested, and committed on branch `feat/algorithmic-home-mixes` (branched off `main` at `d34e869`):
+All planned slices of **Local Algorithmic Home Mixes**, **Omarchy `omarchy-pkgs` publication prep (v1.1.0)**, the **`selessi.omelody` shell plugin**, **sticky Hyprland mini-player**, **multi-channel visualizer verification**, and the **unified YT Music-style expandable Now Playing + Synced Karaoke Lyrics sheet** are implemented, tested, committed on `main`, and installed to `~/.local/bin/omelody` + `~/.config/omarchy/plugins/selessi.omelody`:
 
-- **Slice 1 — Pure Mix Engine & Benchmarks (`7feeb8d`)**:
-  - Added pure C++17 `MixEngine` (`src/mixengine.{h,cpp}`) operating on caller-owned read-only `sqlite3 *` snapshots with zero QML/GUI dependencies.
-  - Implemented honest minimum-track and listen-time eligibility gates (with legacy play-count fallback), `library_exclusions` pre-filtering, Layer 1 90-day smoothed affinity (`completed` +1.0, `skipped` -0.75, `NULL` 0.0, favorite +0.5), artist diversity caps (max 2 for Supermix/Discover, max 3 for Replay, zero consecutive same-artist), and Layer 2 `adaptQueueTail()` skip-aware genre steering (with artist + decade fallback for untagged libraries).
-  - Added standalone `mix_engine_tests` CTest executable (`tests/mix_engine_tests.cpp`) including a 10,000-track / 200,000-play `openReadOnly()` benchmark (**10.62 ms/mix** median in batch, 30.57 ms single cold pass).
-- **Slice 2 — Backend Integration & Live Session Steering (`b0bd9e9`)**:
-  - Registered `"mixes"` in `home_preferences` (default-visible, customizable/pinnable/reorderable, backward-compatible migration) and added `Database::homeMixes`, `homeMix`, `adaptMixQueueTail`, `tracksByIds`, and atomic `replaceQueueTail`.
-  - Computed mixes on `Backend`'s background read-only Home worker only when `"mixes"` is visible, exposing `homeMixes`, `activeMixId`, `activeMixAdaptation`, `playMix()`, `refreshMix()`, and `saveMixAsPlaylist()`.
-  - Hooked `MixSessionContext` into `Backend`'s skip-classification path (`finishListening` / `nextTrack` / `previousTrack` / `playQueueItem`) to live-adapt only the unplayed queue tail (`index > m_currentIndex`), sync gapless playback, and surface transparent adaptation notices.
-  - Added `algorithmicHomeMixesAndLiveSkipSteering` Backend integration test.
-- **Slice 3 — Home UI, Preview Sheet & EN/DA Localization (`7dad0ce`)**:
-  - Added **"Made for you"** mixes shelf to `src/HomeView.qml` using `PlaylistCollage` (4-cover mosaic), truthful explainable reasons, locked progress cards when below threshold, active playing/adaptation indicators, keyboard focus rings, and a modal Mix Preview sheet (inspect tracks, refresh without mutating queue, save as playlist, or play) wired into `Main.qml`'s `anyModalOpen`.
-  - Synchronized all new EN/DA strings in `src/i18n/{en,da}.json` (629/629 parity) and added offscreen UI test `homeMixesUiCardsAndPreviewSheet` with zero QML warnings.
-- **Verification:** `./bin/test` passes 100% (`omelody_tests` 80/80, `home_recommendations_tests`, `mix_engine_tests`).
+- **Local Algorithmic Home Mixes (`7feeb8d`, `b0bd9e9`, `7dad0ce`, `b009c80` — merged & pushed at `b009c80`)**:
+  - Pure C++17 `MixEngine` (`src/mixengine.{h,cpp}`) + standalone `mix_engine_tests` (10k tracks / 200k plays benchmark: **10.62 ms/mix** median in batch).
+  - Off-UI-thread Home worker integration, `home_preferences` `"mixes"` section, `MixSessionContext` live skip-aware queue tail steering (with artist + decade fallback for untagged tracks), and Home "Made for you" cards + Mix Preview sheet.
+- **Omarchy Publication Prep & QML Polish (`e416131`, `f524a1a`)**:
+  - Bumped version to **`1.1.0`** across `CMakeLists.txt`, `src/main.cpp`, `src/netguard.h`, `packaging/PKGBUILD`, `README.md`, and `docs/HANDOFF.md`.
+  - Aligned all repository URLs to `https://github.com/selessi-dev/omelody` (including `docs/index.html`).
+  - Reconciled `packaging/PKGBUILD` and `.github/workflows/test.yml` with `omarchy-pkgs` standards (`noto-fonts`, `xdg-desktop-portal`, `gst-plugin-pipewire`, `qt6-imageformats`, `yt-dlp`, `ffmpeg`, `desktop-file-validate`, version consistency, install layout checks; `sha256sums=('SKIP')` remains until `v1.1.0` is tagged).
+  - Fixed `qmllint` warnings (`TrackContextMenu.qml`, `SmoothWheelScroll.qml`, `SleekButton.qml`, `OnboardingSheet.qml`, `Main.qml`), upgraded Home buttons to `SleekButton` (`Qt.TabFocus`), added `0` shortcut for Home (`0–6` view shortcuts), and fixed RTL popup mirroring.
+- **Shell Plugin `selessi.omelody` (`4a3f8bd`)**:
+  - Renamed `plugin/dante.omelody` → `plugin/selessi.omelody` (`id: "selessi.omelody"`, `author: "selessi"`, `version: "1.1.0"`).
+  - Added reactive **Favorite** (`omelody:favorite` MPRIS metadata + `org.omelody.Control.ToggleFavorite` + `omelody favorite` CLI), **Shuffle**, and **Repeat** controls inside the `PopupCard` (keeping the bar strip minimal). Installed to `~/.config/omarchy/plugins/selessi.omelody` and placed on the bar (`centerBegin`).
+- **Sticky Pop-out Mini-Player & Multi-Channel Visualizer Verification (`bbc91c8`)**:
+  - Dedicated `Omelody Mini` title + `Qt.WindowStaysOnTopHint` + `Backend::pinMiniPlayerWindow()` to auto-float and pin across Hyprland workspaces.
+  - Fixed >2-channel PCM downmix in `AudioEngine::ingestPcm()` so 5.1/surround center/LFE channels drive the FFT spectrum alongside independent stereo `leftRms`/`rightRms`, verified by `visualizerRecordsStereoChannelsAndReactsToFrequencyBands`.
+- **Unified YT Music-Style Expandable Now Playing + Karaoke Lyrics Sheet & Spacious Player Bar (`452b27e`, `e6cee83`)**:
+  - Replaced the side-sliding `NowPlayingPane` AND standalone `LyricsPane` overlay with a single animated expandable `NowPlayingPane.qml` rising smoothly from the bottom player bar, featuring hero album art on the left and a stylized **Up next** / **Synced Karaoke Lyrics** tabbed panel on the right (click-to-seek, auto-centering active line, Fetch synced lyrics).
+  - Decongested the bottom player bar right cluster (`34×34` targets, `8px` spacing, divider, wider volume slider, `▴`/`▾` expand chevron) and upgraded Home's top focal card with artwork-tinted backdrop and real actions (`Resume`/`Pause`, `Open player`, `Lyrics`, `Go to album`, Favorite).
+  - Fixed all pane keybinds (`L`, `N`, `Escape`, `0–6`, `V`, `F`, `Ctrl+F`, `Space`, etc.) and synced EN/DA catalogs (632/632 parity).
+- **Verification:** `./bin/test` passes 100% (`omelody_tests` 81/81, `home_recommendations_tests`, `mix_engine_tests`), `qmllint` clean on edited QML, `desktop-file-validate` OK, `omarchy plugin validate` OK.
+- **Cleanup note:** `src/LyricsPane.qml` is no longer instantiated by `Main.qml` (still in `src/resources.qrc`); remove it once the user confirms they're happy with the unified sheet. Also `main` has 6 unpushed commits ahead of `origin/main` (`e416131..HEAD`).
 
 See the full specification:
 - [Local Algorithmic Home Mixes spec](discover/ALGORITHMIC_MIXES.md)
