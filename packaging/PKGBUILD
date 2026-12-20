@@ -1,40 +1,53 @@
 # Maintainer: Dante Passalacqua <dante@devdante.com>
+
 pkgname=omelody
-pkgver=1.0.1
+pkgver=1.1.0
 pkgrel=1
-pkgdesc="Offline-first native Linux music player with lossless playback, visualizer studio, karaoke lyrics, and local stats"
+pkgdesc='Offline-first native music player with local mixes, visualizers, karaoke lyrics, and stats'
 arch=('x86_64' 'aarch64')
-url="https://github.com/dpass47/omelody"
+url='https://github.com/selessi-dev/omelody'
 license=('MIT')
+options=('!debug')
 depends=(
+  'glib2'
+  'gst-libav'
+  'gst-plugins-base'
+  'gst-plugins-base-libs'
+  'gst-plugins-good'
+  'gstreamer'
+  'hicolor-icon-theme'
+  'libglvnd'
   'qt6-base'
   'qt6-declarative'
   'qt6-svg'
   'qt6-wayland'
-  'gstreamer'
-  'gst-plugins-base'
-  'gst-plugins-good'
-  'gst-libav'
-  'taglib'
   'sqlite'
+  'taglib'
+  'xdg-desktop-portal'
 )
 optdepends=(
+  'gst-plugin-pipewire: native PipeWire audio output'
+  'qt6-imageformats: WebP and additional album artwork formats'
   'yt-dlp: import YouTube audio'
   'ffmpeg: convert YouTube audio'
 )
 makedepends=(
   'cmake'
+  'gcc'
+  'make'
   'pkgconf'
   'qt6-shadertools'
 )
 checkdepends=(
   'dbus'
+  'noto-fonts'
 )
-source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+# Replace 'SKIP' with the verified v1.1.0 release tarball SHA-256 before submitting to omarchy-pkgs.
 sha256sums=('SKIP')
 
 build() {
-  cd "${pkgname}-${pkgver}"
+  cd "$srcdir/$pkgname-$pkgver"
   cmake -B build \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX=/usr
@@ -42,11 +55,12 @@ build() {
 }
 
 check() {
-  cd "${pkgname}-${pkgver}"
-  QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
+  cd "$srcdir/$pkgname-$pkgver"
+  QT_QPA_PLATFORM=offscreen dbus-run-session -- \
+    ctest --test-dir build --output-on-failure --no-tests=error
 }
 
 package() {
-  cd "${pkgname}-${pkgver}"
-  DESTDIR="${pkgdir}" cmake --install build
+  cd "$srcdir/$pkgname-$pkgver"
+  DESTDIR="$pkgdir" cmake --install build --prefix /usr
 }

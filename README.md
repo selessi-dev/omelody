@@ -2,7 +2,7 @@
 
 **Your music. Your library. Your way.**
 
-Omelody is a native, offline-first music player for Linux / Omarchy built with C++17, Qt 6 / Qt Quick, GStreamer, TagLib, and SQLite. The current source version is `1.0.1`; changes on `main` may be newer than the corresponding release. Optional online lookups are opt-in, with no accounts or API keys required.
+Omelody is a native, offline-first music player for Linux / Omarchy built with C++17, Qt 6 / Qt Quick, GStreamer, TagLib, and SQLite. The current source version is `1.1.0`; changes on `main` may be newer than the corresponding release. Optional online lookups are opt-in, with no accounts or API keys required.
 
 ![Omelody Library](docs/library.png)
 
@@ -18,7 +18,7 @@ Omelody is a native, offline-first music player for Linux / Omarchy built with C
 
 ## Highlights
 
-- **Home & Local Discovery:** Resume the current queue, revisit recent plays and date-filtered additions, explore a local Daily Mix and Rediscover selection, and customize section visibility, ordering, pinning, and density. Optional sections include favorites, heavy rotation, On This Day, listening milestones, exact-tag genres, and album-group suggestions. Navigating Home never replaces the current queue; selecting a track starts playback.
+- **Home & Local Algorithmic Mixes:** Resume the current queue, explore **Made for you** offline mixes (**Supermix**, **Replay Mix**, and **Discover Mix**) with honest track/listening-time eligibility gates, a Mix Preview sheet, playlist export, and **skip-aware live adaptive steering** (skipping tracks dynamically shifts the unplayed tail away from skipped genres/artists toward preferred listening), plus recent plays, date-filtered additions, Daily Mix, Rediscover, and customizable section visibility, ordering, pinning, and density. Optional sections include favorites, heavy rotation, On This Day, listening milestones, exact-tag genres, and album-group suggestions. Navigating or refreshing Home never replaces the current queue.
 - **100% Offline-First & Privacy-Respecting:** Read-only TagLib indexing, local SQLite library (`0600` permissions inside `0700` data dir), and a 3-step first-run walkthrough where optional online lookups (keyless HTTPS Deezer/iTunes artwork & metadata, LRCLIB synced lyrics) are strictly opt-in.
 - **Audiophile Playback Engine:** GStreamer `playbin` with gapless transitions, optional crossfade, 10-band graphic equalizer with presets, ReplayGain (`rgvolume` + `rglimiter`), PipeWire/PulseAudio live output device switching, lossless audio quality badges (`FLAC · 44.1 kHz`, `OPUS · 160 kbps`), and clean resume-position seeking.
 - **Modern Desktop Library UX:** Smooth Wayland/X11 inertial wheel and touchpad scrolling, collapsible icon-rail sidebar, themed overflow scrollbars, responsive Albums & Artists grids, reviewable album-grouping corrections and split-album suggestions, dedicated **Library management** tools (Split albums, grouped Duplicate review with opt-in SHA-256 verification, reversible Hidden tracks, and optional Desktop Trash), playback bar / Now Playing favorite & context actions, multi-select (`Ctrl`/`Shift`-click) with floating bulk bar, right-click context menus, drag-tracks-to-sidebar-playlists, drag-to-reorder queue & playlists, smart views (Recently Played, Most Played, Recently Added, Duplicates), Track Info & opt-in Tag Editor, and M3U/M3U8 import/export.
@@ -94,7 +94,7 @@ omelody status [--json]     # Print current playback status or compact JSON
 | `Ctrl+←` / `Ctrl+→` | Previous or next track |
 | `Ctrl+M` | Mute or unmute |
 | `Ctrl+F` | Focus library search |
-| `1` – `5` | Switch library views (All songs, Albums, Artists, Favorites, Playlists) |
+| `0` – `6` | Switch library views (Home, All songs, Albums, Artists, Favorites, Playlists, Library management) |
 | `V` / `F` | Toggle Visualizer stage / Fullscreen visualizer (`C` for Studio drawer, `[` / `]` to switch mode) |
 | `L` | Toggle dedicated Karaoke Lyrics stage |
 | `N` / `U` | Toggle Now Playing pane / Up Next queue |
@@ -121,7 +121,7 @@ omarchy-shell shell reloadPlugins
 Clone the repository:
 
 ```bash
-git clone https://github.com/dpass47/omelody.git
+git clone https://github.com/selessi-dev/omelody.git
 cd omelody
 ```
 
@@ -157,7 +157,8 @@ An Arch Linux packaging recipe is also included in [packaging/PKGBUILD](packagin
 - [Discover status and historical audit](docs/discover/ROADMAP.md)
 
 ### Features, data & engineering
-- [Home recommendation behavior](docs/discover/HOME_RECOMMENDATIONS.md) and [Home album suggestions](docs/home-album-suggestions.md)
+- [Local algorithmic Home mixes](docs/discover/ALGORITHMIC_MIXES.md) and [Home recommendation behavior](docs/discover/HOME_RECOMMENDATIONS.md)
+- [Home album suggestions](docs/home-album-suggestions.md)
 - [Album grouping corrections](docs/ALBUM_GROUPING.md) and [reversible library exclusions](docs/LIBRARY_EXCLUSIONS.md)
 - [Comprehensive audit report](docs/AUDIT_REPORT.md)
 - [Measured listening time](docs/discover/LISTENING_TIME.md) and [playback outcomes](docs/discover/PLAYBACK_OUTCOMES.md)

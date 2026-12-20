@@ -13,7 +13,7 @@
 
 namespace NetGuard {
 
-inline constexpr const char *kUserAgent = "Omelody/1.0.1 (https://github.com/dpass47/omelody)";
+inline constexpr const char *kUserAgent = "Omelody/1.1.0 (https://github.com/selessi-dev/omelody)";
 inline constexpr qint64 kMaxJsonResponseBytes = 2 * 1024 * 1024;
 inline constexpr qint64 kMaxArtworkResponseBytes = 20 * 1024 * 1024;
 inline constexpr int kMaxRedirects = 3;

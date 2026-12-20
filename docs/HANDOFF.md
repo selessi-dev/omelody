@@ -123,8 +123,8 @@ backward-compatible migrations remain important.
 - The user explicitly requires preserving end-user listening metrics. Do not
   reset their personal history without confirmation; prefer isolated fixtures.
   See [recommendation data](discover/RECOMMENDATION_DATA.md) for data limits.
-- The source version is `1.0.1`; this is not a claim that all current commits
-  are in the `v1.0.1` release.
+- The source version is `1.1.0`; this is not a claim that all current commits
+  are in a `v1.1.0` release tag yet.
 - Home provides current-queue resume, recent plays and date-filtered additions,
   a daily local selection, Rediscover, and optional favorites, heavy rotation,
   On This Day, listening milestones, exact-tag genres, and album-group shelves.
@@ -147,8 +147,7 @@ backward-compatible migrations remain important.
 The current user-feedback priorities and planned slices are tracked in
 [desktop work plan](DESKTOP_WORK_PLAN.md).
 
-1. Review and merge `feat/algorithmic-home-mixes` into `main`, then install (`cmake --install build --prefix ~/.local`) when the user is ready.
-2. Prepare the next release (`v1.1.0`): reconcile `packaging/omarchy-readiness` into `packaging/PKGBUILD` and `.github/workflows/test.yml` (keeping `yt-dlp`/`ffmpeg` in `optdepends`), replace the PKGBUILD's `SKIP` checksum with a verified release checksum, and verify visualizer/icon provenance. Do not remove site assets or `docs/CNAME` without user approval.
+1. Finish any remaining user-planned features or bug fixes on `main`, then tag `v1.1.0`, replace `sha256sums=('SKIP')` in `packaging/PKGBUILD` with the verified release tarball checksum, and submit the recipe to `omacom/omarchy-pkgs`. Do not remove site assets or `docs/CNAME` without user approval.
 3. Continue profiling real-library UX (cold startup, 100k-track search, and long histories) per [Performance notes](discover/PERFORMANCE.md) before adding heavier indexes or async startup complexity.
 
 ## Build, tests and Git

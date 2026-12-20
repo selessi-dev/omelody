@@ -4,13 +4,14 @@ on:
   pull_request:
   push:
     branches: [main, master]
+    tags: ['v*']
 
 permissions:
   contents: read
 
 jobs:
   test:
-    name: Build and test
+    name: Build, test, and validate packaging
     runs-on: ubuntu-latest
     # The app ships as an Arch package built against Arch's Qt, so it's tested there.
     container: archlinux:latest
@@ -25,14 +26,15 @@ jobs:
 
       - name: Install the package's dependencies
         run: |
-          if [[ -f packaging/PKGBUILD ]]; then
-            cp packaging/PKGBUILD "$RUNNER_TEMP/PKGBUILD"
+          if curl -fsSL "https://raw.githubusercontent.com/omacom/omarchy-pkgs/master/pkgbuilds/${{ github.event.repository.name }}/PKGBUILD" -o "$RUNNER_TEMP/PKGBUILD"; then
+            echo "Using upstream omarchy-pkgs PKGBUILD"
           else
-            curl -fsSL "https://raw.githubusercontent.com/omacom/omarchy-pkgs/master/pkgbuilds/${{ github.event.repository.name }}/PKGBUILD" -o "$RUNNER_TEMP/PKGBUILD"
+            echo "Upstream PKGBUILD not yet published; falling back to packaging/PKGBUILD"
+            cp packaging/PKGBUILD "$RUNNER_TEMP/PKGBUILD"
           fi
           source "$RUNNER_TEMP/PKGBUILD"
           deps=("${depends[@]}" "${makedepends[@]}" "${checkdepends[@]}")
-          pacman -S --noconfirm --needed base-devel cmake dbus "${deps[@]%%[<>=]*}"
+          pacman -S --noconfirm --needed base-devel cmake dbus desktop-file-utils "${deps[@]%%[<>=]*}"
 
       - name: Set up a user and a locale like a desktop's
         # Root can read any file, so tests about unreadable ones need an ordinary user, with a second group for tests that change a file's group; and the container generates no locale.
@@ -49,3 +51,22 @@ jobs:
 
       - name: Test
         run: su tester -c 'LANG=en_US.UTF-8 dbus-run-session -- bin/test'
+
+      - name: Validate install layout, desktop entry, and version consistency
+        run: |
+          desktop-file-validate share/omelody.desktop
+          cmake_ver=$(sed -n 's/^project(omelody VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          cpp_ver=$(sed -n 's/.*kAppVersion = "\([^"]*\)".*/\1/p' src/main.cpp)
+          echo "CMakeLists.txt version: $cmake_ver | src/main.cpp version: $cpp_ver"
+          test -n "$cmake_ver"
+          test "$cmake_ver" = "$cpp_ver"
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            test "${GITHUB_REF_NAME}" = "v${cmake_ver}"
+          fi
+          stage="$RUNNER_TEMP/stage"
+          DESTDIR="$stage" cmake --install build --prefix /usr
+          test -x "$stage/usr/bin/omelody"
+          test -f "$stage/usr/share/applications/omelody.desktop"
+          test -f "$stage/usr/share/icons/hicolor/scalable/apps/omelody.svg"
+          test -f "$stage/usr/share/licenses/omelody/LICENSE"
+          test "$("$stage/usr/bin/omelody" --version)" = "omelody ${cmake_ver}"

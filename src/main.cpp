@@ -19,7 +19,7 @@
 #include "visualizeritem.h"
 
 namespace {
-constexpr const char *kAppVersion = "1.0.1";
+constexpr const char *kAppVersion = "1.1.0";
 }
 
 int main(int argc, char *argv[]) {
