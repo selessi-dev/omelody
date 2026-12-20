@@ -9,10 +9,13 @@ Dialog {
     modal: true
     focus: true
     anchors.centerIn: Overlay.overlay
-    width: Math.min(parent ? parent.width - 48 : 540, 540)
+    width: Math.min(parent ? parent.width - 48 : 560, 560)
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    title: qsTr("Hide track from library")
+    title: dialog.isBulk
+           ? qsTr("Hide %Ln tracks from library", "", dialog.selectedTracks.length)
+           : qsTr("Hide track from library")
 
+    property var selectedTracks: []
     property real trackId: 0
     property string trackTitle: ""
     property string trackArtist: ""
@@ -21,6 +24,8 @@ Dialog {
     property bool trackInFavorites: false
     property bool trackInQueue: false
     property string previewError: ""
+
+    readonly property bool isBulk: selectedTracks.length > 1
 
     property color panelColor: theme.background
     property color surfaceColor: theme.background
@@ -33,6 +38,7 @@ Dialog {
         const info = backend.hideTrackPreview(id)
         if (!info || info.error) {
             previewError = info && info.error ? info.error : qsTr("Track not found.")
+            selectedTracks = []
             trackId = 0
             trackTitle = ""
             trackArtist = ""
@@ -42,6 +48,7 @@ Dialog {
             trackInQueue = false
         } else {
             previewError = ""
+            selectedTracks = [info]
             trackId = info.trackId || id
             trackTitle = info.title || ""
             trackArtist = info.artist || ""
@@ -49,6 +56,40 @@ Dialog {
             trackPath = info.path || ""
             trackInFavorites = Boolean(info.inFavorites)
             trackInQueue = Boolean(info.inQueue)
+        }
+        open()
+    }
+
+    function openForTracks(ids) {
+        if (!ids || ids.length === 0) {
+            openForTrack(0)
+            return
+        }
+        if (ids.length === 1) {
+            openForTrack(ids[0])
+            return
+        }
+        const info = backend.hideTracksPreview(ids)
+        if (!info || info.error) {
+            previewError = info && info.error ? info.error : qsTr("Track not found.")
+            selectedTracks = []
+            trackId = 0
+            trackTitle = ""
+            trackArtist = ""
+            trackAlbum = ""
+            trackPath = ""
+            trackInFavorites = false
+            trackInQueue = false
+        } else {
+            previewError = ""
+            selectedTracks = info.tracks || []
+            trackId = selectedTracks.length > 0 ? (selectedTracks[0].trackId || 0) : 0
+            trackTitle = ""
+            trackArtist = ""
+            trackAlbum = ""
+            trackPath = ""
+            trackInFavorites = false
+            trackInQueue = false
         }
         open()
     }
@@ -81,8 +122,9 @@ Dialog {
             Layout.fillWidth: true
         }
 
+        // Single-track summary
         Rectangle {
-            visible: dialog.trackId > 0
+            visible: !dialog.isBulk && dialog.trackId > 0
             Layout.fillWidth: true
             implicitHeight: trackSummaryCol.implicitHeight + 18
             radius: 8
@@ -124,6 +166,53 @@ Dialog {
                     color: dialog.mutedColor
                     wrapMode: Text.WrapAnywhere
                     Layout.fillWidth: true
+                }
+            }
+        }
+
+        // Multi-track scrollable preview list
+        ListView {
+            objectName: "hideTracksPreviewList"
+            visible: dialog.isBulk
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(180, dialog.selectedTracks.length * 52)
+            clip: true
+            spacing: 6
+            model: dialog.isBulk ? dialog.selectedTracks : []
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+            delegate: Rectangle {
+                required property var modelData
+                width: ListView.view.width
+                implicitHeight: bulkRowCol.implicitHeight + 12
+                radius: 6
+                color: dialog.surfaceColor
+                border.color: dialog.borderColor
+                border.width: 1
+
+                ColumnLayout {
+                    id: bulkRowCol
+                    anchors.fill: parent
+                    anchors.margins: 6
+                    spacing: 2
+
+                    Label {
+                        text: (modelData.title || qsTr("Untitled"))
+                              + " — "
+                              + (modelData.artist || qsTr("Unknown artist"))
+                        font.pixelSize: 12
+                        font.bold: true
+                        color: dialog.appForeground
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                    }
+                    Label {
+                        text: modelData.path || ""
+                        font.pixelSize: 10
+                        color: dialog.mutedColor
+                        wrapMode: Text.WrapAnywhere
+                        Layout.fillWidth: true
+                    }
                 }
             }
         }
@@ -185,12 +274,21 @@ Dialog {
                 id: confirmButton
                 objectName: "hideTrackConfirmButton"
                 highlighted: true
-                enabled: dialog.trackId > 0 && dialog.previewError === "" && !backend.exclusionsBusy
-                text: qsTr("Hide from library")
+                enabled: dialog.selectedTracks.length > 0 && dialog.previewError === "" && !backend.exclusionsBusy
+                text: dialog.isBulk
+                      ? qsTr("Hide %Ln tracks from library", "", dialog.selectedTracks.length)
+                      : qsTr("Hide from library")
                 Accessible.name: text
                 onClicked: {
-                    if (backend.hideTrackFromLibrary(dialog.trackId))
+                    if (dialog.isBulk) {
+                        const ids = []
+                        for (let i = 0; i < dialog.selectedTracks.length; ++i)
+                            ids.push(dialog.selectedTracks[i].trackId)
+                        if (backend.hideTracksFromLibrary(ids))
+                            dialog.close()
+                    } else if (backend.hideTrackFromLibrary(dialog.trackId)) {
                         dialog.close()
+                    }
                 }
             }
         }

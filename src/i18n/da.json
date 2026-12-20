@@ -1,4 +1,20 @@
 {
+  "Manage library": "Administrer bibliotek",
+  "Library management": "Biblioteksstyring",
+  "Organize split albums, review duplicate candidates, and manage hidden tracks without interrupting playback or modifying your audio files unless you explicitly choose to.": "Organiser opdelte album, gennemgå mulige dubletter, og administrer skjulte numre uden at afbryde afspilningen eller ændre dine lydfiler, medmindre du selv vælger det.",
+  "A library scan or import is currently in progress. Some actions will wait until it finishes.": "En biblioteksscanning eller import er i gang. Nogle handlinger venter, indtil den er færdig.",
+  "Review conservative suggestions for albums split by collaboration credits. Library-only overrides never edit audio tags.": "Gennemgå forsigtige forslag til album, der er opdelt på grund af samarbejdspartnere. Tilsidesættelser i biblioteket ændrer aldrig lydtags.",
+  "Inspect matching titles and artists side by side, optionally verify byte-identical files with SHA-256, and hide extra copies safely.": "Sammenlign matchende titler og kunstnere side om side, verificer eventuelt byte-identiske filer med SHA-256, og skjul ekstra kopier sikkert.",
+  "Inspect tracks hidden from library browsing, check whether their files and folders are available, and restore them anytime.": "Se numre, der er skjult fra biblioteket, kontroller om deres filer og mapper er tilgængelige, og gendan dem når som helst.",
+  "Open": "Åbn",
+  "Hide %Ln tracks from library": {
+    "one": "Skjul %Ln nummer fra biblioteket",
+    "other": "Skjul %Ln numre fra biblioteket"
+  },
+  "Hide %Ln tracks from library…": {
+    "one": "Skjul %Ln nummer fra biblioteket…",
+    "other": "Skjul %Ln numre fra biblioteket…"
+  },
   "Review duplicates": "Gennemgå dubletter",
   "Review duplicate candidates": "Gennemgå mulige dubletter",
   "Could not load duplicate candidates: %1": "Kunne ikke indlæse mulige dubletter: %1",

@@ -1,4 +1,20 @@
 {
+  "Manage library": "Manage library",
+  "Library management": "Library management",
+  "Organize split albums, review duplicate candidates, and manage hidden tracks without interrupting playback or modifying your audio files unless you explicitly choose to.": "Organize split albums, review duplicate candidates, and manage hidden tracks without interrupting playback or modifying your audio files unless you explicitly choose to.",
+  "A library scan or import is currently in progress. Some actions will wait until it finishes.": "A library scan or import is currently in progress. Some actions will wait until it finishes.",
+  "Review conservative suggestions for albums split by collaboration credits. Library-only overrides never edit audio tags.": "Review conservative suggestions for albums split by collaboration credits. Library-only overrides never edit audio tags.",
+  "Inspect matching titles and artists side by side, optionally verify byte-identical files with SHA-256, and hide extra copies safely.": "Inspect matching titles and artists side by side, optionally verify byte-identical files with SHA-256, and hide extra copies safely.",
+  "Inspect tracks hidden from library browsing, check whether their files and folders are available, and restore them anytime.": "Inspect tracks hidden from library browsing, check whether their files and folders are available, and restore them anytime.",
+  "Open": "Open",
+  "Hide %Ln tracks from library": {
+    "one": "Hide %Ln track from library",
+    "other": "Hide %Ln tracks from library"
+  },
+  "Hide %Ln tracks from library…": {
+    "one": "Hide %Ln track from library…",
+    "other": "Hide %Ln tracks from library…"
+  },
   "Review duplicates": "Review duplicates",
   "Review duplicate candidates": "Review duplicate candidates",
   "Could not load duplicate candidates: %1": "Could not load duplicate candidates: %1",

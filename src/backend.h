@@ -326,6 +326,7 @@ public:
     int hiddenTrackCount() const { return static_cast<int>(m_hiddenTracks.size()); }
     bool exclusionsBusy() const;
     Q_INVOKABLE QVariantMap hideTrackPreview(qint64 trackId) const;
+    Q_INVOKABLE QVariantMap hideTracksPreview(const QVariantList &trackIds) const;
     Q_INVOKABLE bool hideTrackFromLibrary(qint64 trackId);
     Q_INVOKABLE bool hideTracksFromLibrary(const QVariantList &trackIds);
     Q_INVOKABLE bool restoreHiddenTrack(qint64 trackId);

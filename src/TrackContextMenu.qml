@@ -39,6 +39,7 @@ Menu {
     signal newPlaylistRequested(var trackIds)
     signal groupingRequested(var trackIds)
     signal hideRequested(real trackId)
+    signal hideTracksRequested(var trackIds)
     signal manageHiddenRequested()
 
     readonly property bool isBulk: trackIds.length > 1
@@ -289,7 +290,7 @@ Menu {
     }
 
     MenuSeparator {
-        visible: !menu.isBulk && menu.primaryTrackId > 0
+        visible: menu.trackCount > 0
         padding: 4
         contentItem: Rectangle {
             implicitHeight: 1
@@ -299,9 +300,14 @@ Menu {
 
     StyledMenuItem {
         objectName: "contextHideFromLibrary"
-        visible: !menu.isBulk && menu.primaryTrackId > 0 && !menu.primaryHidden
-        text: qsTr("Hide from library…")
-        onTriggered: menu.hideRequested(menu.primaryTrackId)
+        visible: (menu.isBulk && menu.trackCount > 1) || (!menu.isBulk && menu.primaryTrackId > 0 && !menu.primaryHidden)
+        text: menu.isBulk ? qsTr("Hide %Ln tracks from library…", "", menu.trackCount) : qsTr("Hide from library…")
+        onTriggered: {
+            if (menu.isBulk)
+                menu.hideTracksRequested(menu.trackIds.slice())
+            else
+                menu.hideRequested(menu.primaryTrackId)
+        }
     }
 
     StyledMenuItem {

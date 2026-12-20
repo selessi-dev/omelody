@@ -1153,6 +1153,52 @@ QVariantMap Backend::hideTrackPreview(qint64 trackId) const {
     };
 }
 
+QVariantMap Backend::hideTracksPreview(const QVariantList &trackIds) const {
+    if (trackIds.isEmpty() || trackIds.size() > 500)
+        return {{QStringLiteral("error"), tr("Select between 1 and 500 tracks.")}};
+    QSet<qint64> seen;
+    QSet<qint64> queueIds;
+    for (const QueueItem &item : m_queue)
+        queueIds.insert(item.track.id);
+    QVariantList rows;
+    rows.reserve(trackIds.size());
+    int alreadyHiddenCount = 0;
+    for (const QVariant &value : trackIds) {
+        bool ok = false;
+        const qint64 id = value.toLongLong(&ok);
+        bool numberOk = false;
+        const double number = value.toDouble(&numberOk);
+        if (!ok || !numberOk || id <= 0 || number != static_cast<double>(id)
+            || number > 9007199254740991.0 || seen.contains(id))
+            return {{QStringLiteral("error"), tr("The selection contains invalid or duplicate tracks.")}};
+        seen.insert(id);
+        bool found = false;
+        const Track track = m_database.trackById(id, &found);
+        if (!found)
+            return {{QStringLiteral("error"), tr("A selected track is no longer in the library.")}};
+        const bool isHidden = m_hiddenIds.contains(track.id);
+        if (isHidden)
+            ++alreadyHiddenCount;
+        rows.append(QVariantMap{
+            {QStringLiteral("trackId"), track.id},
+            {QStringLiteral("title"), track.title},
+            {QStringLiteral("artist"), track.artist},
+            {QStringLiteral("album"), track.album},
+            {QStringLiteral("path"), track.path},
+            {QStringLiteral("hidden"), isHidden},
+            {QStringLiteral("inFavorites"), m_favoriteIds.contains(track.id)},
+            {QStringLiteral("inQueue"), queueIds.contains(track.id)},
+        });
+    }
+    const QString busyReason = exclusionsBusyReason();
+    return {
+        {QStringLiteral("tracks"), rows},
+        {QStringLiteral("alreadyHiddenCount"), alreadyHiddenCount},
+        {QStringLiteral("busy"), !busyReason.isEmpty()},
+        {QStringLiteral("busyReason"), busyReason},
+    };
+}
+
 bool Backend::hideTrackFromLibrary(qint64 trackId) {
     const QString busyReason = exclusionsBusyReason();
     if (!busyReason.isEmpty()) {

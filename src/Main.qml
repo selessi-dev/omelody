@@ -289,7 +289,7 @@ ApplicationWindow {
                                    || win.onboardingOpen
                                    || newPlaylistDialog.opened || renamePlaylistDialog.opened || youtubeImportDialog.opened || youtubeFailuresDialog.opened
                                    || albumSuggestionsDialog.opened
-                                   || hideTrackDialog.opened || hiddenTracksDialog.opened || duplicateReviewDialog.opened
+                                   || hideTrackDialog.opened || hiddenTracksDialog.opened || duplicateReviewDialog.opened || libraryManagementDialog.opened
                                    || playlistPickerPopup.opened || eqPopup.opened || trackInfoDialog.opened
 
     readonly property int effectivePage: {
@@ -355,12 +355,12 @@ ApplicationWindow {
     }
     Shortcut { sequence: "Left"; enabled: !groupingDialog.opened && !win.typing; onActivated: backend.seekRelative(-5) }
     Shortcut { sequence: "Right"; enabled: !groupingDialog.opened && !win.typing; onActivated: backend.seekRelative(5) }
-    Shortcut { sequence: "Ctrl+Left"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened && !duplicateReviewDialog.opened; onActivated: backend.previousTrack() }
-    Shortcut { sequence: "Ctrl+Right"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened && !duplicateReviewDialog.opened; onActivated: backend.nextTrack() }
-    Shortcut { sequence: "Ctrl+M"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened && !duplicateReviewDialog.opened; onActivated: backend.toggleMute() }
-    Shortcut { sequence: "Ctrl+,"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened && !duplicateReviewDialog.opened; onActivated: { if (!win.miniPlayer) win.toggleSettings() } }
+    Shortcut { sequence: "Ctrl+Left"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened && !duplicateReviewDialog.opened && !libraryManagementDialog.opened; onActivated: backend.previousTrack() }
+    Shortcut { sequence: "Ctrl+Right"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened && !duplicateReviewDialog.opened && !libraryManagementDialog.opened; onActivated: backend.nextTrack() }
+    Shortcut { sequence: "Ctrl+M"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened && !duplicateReviewDialog.opened && !libraryManagementDialog.opened; onActivated: backend.toggleMute() }
+    Shortcut { sequence: "Ctrl+,"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened && !duplicateReviewDialog.opened && !libraryManagementDialog.opened; onActivated: { if (!win.miniPlayer) win.toggleSettings() } }
     Shortcut { sequence: "S"; enabled: !groupingDialog.opened && !win.typing && !win.miniPlayer && !win.settingsOpen; onActivated: win.toggleStats() }
-    Shortcut { sequence: "Ctrl+F"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened && !duplicateReviewDialog.opened; onActivated: { win.fullscreenVisualizer = false; win.visualizerOpen = false; win.lyricsOpen = false; win.settingsOpen = false; searchField.forceActiveFocus(); searchField.selectAll() } }
+    Shortcut { sequence: "Ctrl+F"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened && !duplicateReviewDialog.opened && !libraryManagementDialog.opened; onActivated: { win.fullscreenVisualizer = false; win.visualizerOpen = false; win.lyricsOpen = false; win.settingsOpen = false; searchField.forceActiveFocus(); searchField.selectAll() } }
     Shortcut { sequence: "1"; enabled: !groupingDialog.opened && !win.typing && !win.settingsOpen; onActivated: win.selectView(0) }
     Shortcut { sequence: "2"; enabled: !groupingDialog.opened && !win.typing && !win.settingsOpen; onActivated: win.selectView(1) }
     Shortcut { sequence: "3"; enabled: !groupingDialog.opened && !win.typing && !win.settingsOpen; onActivated: win.selectView(2) }
@@ -391,7 +391,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Escape"
-        enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened && !duplicateReviewDialog.opened && !helpPopup.opened && !newPlaylistDialog.opened && !renamePlaylistDialog.opened && !youtubeImportDialog.opened && !youtubeFailuresDialog.opened
+        enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened && !duplicateReviewDialog.opened && !libraryManagementDialog.opened && !helpPopup.opened && !newPlaylistDialog.opened && !renamePlaylistDialog.opened && !youtubeImportDialog.opened && !youtubeFailuresDialog.opened
                  && !playlistPickerPopup.opened && !eqPopup.opened && !trackInfoDialog.opened
         onActivated: {
             if (win.onboardingOpen) {
@@ -1577,6 +1577,21 @@ ApplicationWindow {
                                                 reducedMotion: backend.reducedMotion
                                                 onClicked: backend.closeSourceFolder()
                                             }
+                                        }
+
+                                        SleekButton {
+                                            objectName: "manageLibraryButton"
+                                            variant: "pill"
+                                            text: qsTr("Manage library")
+                                            implicitHeight: 28
+                                            fontSize: 11
+                                            horizontalPadding: 11
+                                            accentColor: win.appAccent
+                                            accentForeground: win.appAccentForeground
+                                            foregroundColor: win.appForeground
+                                            mutedColor: win.mutedColor
+                                            reducedMotion: backend.reducedMotion
+                                            onClicked: libraryManagementDialog.open()
                                         }
 
                                         SleekButton {
@@ -6421,6 +6436,7 @@ ApplicationWindow {
         onInfoRequested: trackId => trackInfoDialog.openForTrack(trackId)
         onGroupingRequested: ids => groupingDialog.openForTracks(ids)
         onHideRequested: trackId => hideTrackDialog.openForTrack(trackId)
+        onHideTracksRequested: ids => hideTrackDialog.openForTracks(ids)
         onManageHiddenRequested: hiddenTracksDialog.openPanel()
         onNewPlaylistRequested: ids => {
             win.pendingPlaylistTrackIds = ids
@@ -6456,6 +6472,24 @@ ApplicationWindow {
         appForeground: win.appForeground
         appAccent: win.appAccent
         mutedColor: win.mutedColor
+    }
+
+    LibraryManagementDialog {
+        id: libraryManagementDialog
+        panelColor: win.panelColor
+        surfaceColor: win.surfaceColor
+        borderColor: win.borderColor
+        appForeground: win.appForeground
+        appAccent: win.appAccent
+        mutedColor: win.mutedColor
+        onSplitAlbumsRequested: {
+            albumSuggestionsDialog.completionNotice = ""
+            albumSuggestionsDialog.reviewError = ""
+            albumSuggestionsDialog.open()
+            backend.findAlbumGroupingSuggestions()
+        }
+        onDuplicateReviewRequested: duplicateReviewDialog.openReview()
+        onHiddenTracksRequested: hiddenTracksDialog.openPanel()
     }
 
     function openCurrentTrackMenu() {

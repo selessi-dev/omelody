@@ -1557,7 +1557,7 @@ private slots:
         window->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(window));
 
-        // Context menu shows single-track hide, not bulk hide.
+        // Context menu shows bulk hide for multi-selection and single-track hide for 1 track.
         auto *menu = window->findChild<QObject *>("trackContextMenu");
         auto *hideItem = window->findChild<QObject *>("contextHideFromLibrary");
         auto *manageItem = window->findChild<QObject *>("contextManageHidden");
@@ -1569,7 +1569,8 @@ private slots:
                                           Q_ARG(QVariant, idA), Q_ARG(QVariant, QString("one")),
                                           Q_ARG(QVariant, QString()), Q_ARG(QVariant, QString()),
                                           Q_ARG(QVariant, true), Q_ARG(QVariant, false), Q_ARG(QVariant, 0)));
-        QVERIFY(!hideItem->property("visible").toBool());
+        QVERIFY(hideItem->property("visible").toBool());
+        QVERIFY(hideItem->property("text").toString().contains("2"));
         QVERIFY(!manageItem->property("visible").toBool());
         QMetaObject::invokeMethod(menu, "close");
 
@@ -1663,6 +1664,91 @@ private slots:
                  QString("Skjul nummer fra biblioteket"));
         QCOMPARE(daTranslator.translate("HiddenTracksDialog", "Hidden tracks", nullptr, -1),
                  QString("Skjulte numre"));
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void libraryManagementHubAndBulkContextHide() {
+        QTemporaryDir dir;
+        QTemporaryDir musicDir;
+        QVERIFY(dir.isValid() && musicDir.isValid());
+        const QString p1 = musicDir.filePath("t1.wav");
+        const QString p2 = musicDir.filePath("t2.wav");
+        QVERIFY(writeSineWav(p1, 440.0, 1.0));
+        QVERIFY(writeSineWav(p2, 520.0, 1.0));
+        qint64 id1 = 0, id2 = 0;
+        {
+            Database seed;
+            QString err;
+            QVERIFY2(seed.open(dir.filePath("data/omelody.sqlite3"), &err), qPrintable(err));
+            Track t1, t2;
+            t1.path = QFileInfo(p1).canonicalFilePath(); t1.title = "One"; t1.artist = "Art";
+            t2.path = QFileInfo(p2).canonicalFilePath(); t2.title = "Two"; t2.artist = "Art";
+            QVERIFY2(seed.reconcileSource(musicDir.path(), {t1, t2}, &err).id > 0, qPrintable(err));
+            id1 = seed.trackByPath(t1.path).id;
+            id2 = seed.trackByPath(t2.path).id;
+        }
+
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.path() + "/data", true /* fakeAudio */, false /* noMpris */);
+        backend.completeOnboarding();
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        // Open Manage library hub and launch Hidden tracks from it.
+        QVERIFY(QMetaObject::invokeMethod(window, "selectView", Q_ARG(QVariant, QVariant(0))));
+        auto *manageBtn = item(window->contentItem(), "manageLibraryButton");
+        QVERIFY(manageBtn && manageBtn->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(manageBtn, "click"));
+        auto *hub = window->findChild<QObject *>("libraryManagementDialog");
+        QVERIFY(hub);
+        QTRY_VERIFY(hub->property("opened").toBool());
+        auto *hubHiddenBtn = item(window->contentItem(), "hubHiddenTracksButton");
+        QVERIFY(hubHiddenBtn);
+        QVERIFY(QMetaObject::invokeMethod(hubHiddenBtn, "click"));
+        QTRY_VERIFY(!hub->property("opened").toBool());
+        auto *hiddenDialog = window->findChild<QObject *>("hiddenTracksDialog");
+        QVERIFY(hiddenDialog);
+        QTRY_VERIFY(hiddenDialog->property("opened").toBool());
+        QMetaObject::invokeMethod(hiddenDialog, "close");
+
+        // Trigger bulk hide from TrackContextMenu and confirm hiding both tracks.
+        auto *menu = window->findChild<QObject *>("trackContextMenu");
+        auto *hideItem = window->findChild<QObject *>("contextHideFromLibrary");
+        const QVariantList bothIds{id1, id2};
+        QVERIFY(QMetaObject::invokeMethod(menu, "openForTracks",
+                                          Q_ARG(QVariant, bothIds),
+                                          Q_ARG(QVariant, id1), Q_ARG(QVariant, QString("One")),
+                                          Q_ARG(QVariant, QString("Art")), Q_ARG(QVariant, QString()),
+                                          Q_ARG(QVariant, false), Q_ARG(QVariant, false), Q_ARG(QVariant, 0)));
+        QVERIFY(QMetaObject::invokeMethod(hideItem, "click"));
+        auto *hideDialog = window->findChild<QObject *>("hideTrackDialog");
+        QVERIFY(hideDialog);
+        QTRY_VERIFY(hideDialog->property("opened").toBool());
+        QVERIFY(hideDialog->property("isBulk").toBool());
+        auto *confirmBtn = item(window->contentItem(), "hideTrackConfirmButton");
+        QVERIFY(confirmBtn && confirmBtn->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(confirmBtn, "click"));
+        QTRY_COMPARE(backend.hiddenTrackCount(), 2);
+        QCOMPARE(backend.totalTrackCount(), 0);
+        // Even with 0 visible tracks, normal views stay accessible because hiddenTrackCount > 0.
+        QCOMPARE(window->property("effectivePage").toInt(), 2);
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
@@ -1876,6 +1962,7 @@ private slots:
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }
+
 
     void databasePersistsSourcesAlbumsPlaylistsAndStableQueueIds() {
         QTemporaryDir dir;
@@ -4922,6 +5009,7 @@ private slots:
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }
+
 };
 
 QTEST_MAIN(OmelodyTests)
