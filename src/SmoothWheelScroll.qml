@@ -8,7 +8,7 @@ WheelHandler {
     id: root
 
     required property Flickable flickable
-    property int orientation: Qt.Vertical
+    orientation: Qt.Vertical
     property real stepSize: 224
     // Increase discrete mouse travel without changing precision touchpad motion.
     property real mouseStepMultiplier: 1.5

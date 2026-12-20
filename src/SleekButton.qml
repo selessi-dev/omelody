@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Layouts
 
 // Sleek, low-profile button with zero Material insets, crisp hairline borders,
 // centered icon/label/swatch content, and smooth hover & press animations.

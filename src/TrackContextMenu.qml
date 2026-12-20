@@ -5,7 +5,7 @@ import QtQuick.Layouts
 
 // Unified right-click context menu for single or multi-selected tracks.
 Menu {
-    id: menu
+    id: root
     objectName: "trackContextMenu"
 
     property var trackIds: []
@@ -28,8 +28,8 @@ Menu {
 
     QtObject {
         id: trackMenuPalette
-        property color foreground: menu.appForeground
-        property color accent: menu.appAccent
+        property color foreground: root.appForeground
+        property color accent: root.appAccent
     }
 
     signal playRequested(real trackId)
@@ -66,8 +66,8 @@ Menu {
     background: Rectangle {
         implicitWidth: 226
         radius: 10
-        color: menu.panelColor
-        border.color: menu.borderColor
+        color: root.panelColor
+        border.color: root.borderColor
         border.width: 1
     }
 
@@ -116,7 +116,7 @@ Menu {
 
         background: Rectangle {
             radius: 6
-            color: menuItem.enabled && (menuItem.highlighted || menuHover.hovered) ? Qt.alpha(menu.appAccent, 0.24) : "transparent"
+            color: menuItem.enabled && (menuItem.highlighted || menuHover.hovered) ? Qt.alpha(root.appAccent, 0.24) : "transparent"
         }
 
         contentItem: RowLayout {
@@ -125,7 +125,7 @@ Menu {
                 Layout.fillWidth: true
                 text: menuItem.text
                 font.pixelSize: 12
-                color: menuItem.enabled && (menuItem.highlighted || menuHover.hovered) ? menu.appAccent : menu.appForeground
+                color: menuItem.enabled && (menuItem.highlighted || menuHover.hovered) ? root.appAccent : root.appForeground
                 elide: Text.ElideRight
                 verticalAlignment: Text.AlignVCenter
             }
@@ -133,35 +133,35 @@ Menu {
                 visible: menuItem.subMenu !== null
                 text: "›"
                 font.pixelSize: 14
-                color: menuItem.enabled && (menuItem.highlighted || menuHover.hovered) ? menu.appAccent : menu.mutedColor
+                color: menuItem.enabled && (menuItem.highlighted || menuHover.hovered) ? root.appAccent : root.mutedColor
             }
         }
     }
 
     StyledMenuItem {
         objectName: "contextPlayNow"
-        visible: !menu.isBulk && menu.primaryTrackId > 0
+        visible: !root.isBulk && root.primaryTrackId > 0
         text: qsTr("Play now")
-        onTriggered: menu.playRequested(menu.primaryTrackId)
+        onTriggered: root.playRequested(root.primaryTrackId)
     }
 
     StyledMenuItem {
         objectName: "contextPlayNext"
-        text: menu.isBulk ? qsTr("Play %Ln tracks next", "", menu.trackCount) : qsTr("Play next")
-        onTriggered: backend.enqueueTracks(menu.trackIds, true)
+        text: root.isBulk ? qsTr("Play %Ln tracks next", "", root.trackCount) : qsTr("Play next")
+        onTriggered: backend.enqueueTracks(root.trackIds, true)
     }
 
     StyledMenuItem {
         objectName: "contextEnqueue"
-        text: menu.isBulk ? qsTr("Add %Ln tracks to queue", "", menu.trackCount) : qsTr("Add to queue")
-        onTriggered: backend.enqueueTracks(menu.trackIds, false)
+        text: root.isBulk ? qsTr("Add %Ln tracks to queue", "", root.trackCount) : qsTr("Add to queue")
+        onTriggered: backend.enqueueTracks(root.trackIds, false)
     }
 
     MenuSeparator {
         padding: 4
         contentItem: Rectangle {
             implicitHeight: 1
-            color: menu.borderColor
+            color: root.borderColor
         }
     }
 
@@ -174,8 +174,8 @@ Menu {
         background: Rectangle {
             implicitWidth: 210
             radius: 10
-            color: menu.panelColor
-            border.color: menu.borderColor
+            color: root.panelColor
+            border.color: root.borderColor
             border.width: 1
         }
 
@@ -187,12 +187,12 @@ Menu {
             HoverHandler { id: subHover; cursorShape: subItem.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
             background: Rectangle {
                 radius: 6
-                color: subItem.enabled && (subItem.highlighted || subHover.hovered) ? Qt.alpha(menu.appAccent, 0.24) : "transparent"
+                color: subItem.enabled && (subItem.highlighted || subHover.hovered) ? Qt.alpha(root.appAccent, 0.24) : "transparent"
             }
             contentItem: Label {
                 text: subItem.text
                 font.pixelSize: 12
-                color: subItem.enabled && (subItem.highlighted || subHover.hovered) ? menu.appAccent : menu.appForeground
+                color: subItem.enabled && (subItem.highlighted || subHover.hovered) ? root.appAccent : root.appForeground
                 elide: Text.ElideRight
                 verticalAlignment: Text.AlignVCenter
             }
@@ -204,7 +204,7 @@ Menu {
                 required property var playlistId
                 required property string name
                 text: name
-                onTriggered: backend.addTracksToPlaylist(playlistId, menu.trackIds)
+                onTriggered: backend.addTracksToPlaylist(playlistId, root.trackIds)
             }
             onObjectAdded: (index, object) => playlistSubMenu.insertItem(index, object)
             onObjectRemoved: (index, object) => playlistSubMenu.removeItem(object)
@@ -215,105 +215,105 @@ Menu {
             padding: 4
             contentItem: Rectangle {
                 implicitHeight: 1
-                color: menu.borderColor
+                color: root.borderColor
             }
         }
 
         StyledMenuItem {
             text: qsTr("+ New playlist")
-            onTriggered: menu.newPlaylistRequested(menu.trackIds)
+            onTriggered: root.newPlaylistRequested(root.trackIds)
         }
     }
 
     StyledMenuItem {
         objectName: "contextFavorite"
-        text: menu.isBulk
+        text: root.isBulk
               ? qsTr("Add to favorites")
-              : (menu.primaryFavorite ? qsTr("Remove from favorites") : qsTr("Add to favorites"))
+              : (root.primaryFavorite ? qsTr("Remove from favorites") : qsTr("Add to favorites"))
         onTriggered: {
-            if (menu.isBulk)
-                backend.setTracksFavorite(menu.trackIds, true)
+            if (root.isBulk)
+                backend.setTracksFavorite(root.trackIds, true)
             else
-                backend.toggleFavorite(menu.primaryTrackId)
+                backend.toggleFavorite(root.primaryTrackId)
         }
     }
 
     StyledMenuItem {
-        visible: menu.playlistMode && menu.playlistId > 0
+        visible: root.playlistMode && root.playlistId > 0
         text: qsTr("Remove from playlist")
         onTriggered: {
-            for (let i = 0; i < menu.trackIds.length; ++i)
-                backend.removeFromPlaylist(menu.playlistId, menu.trackIds[i])
+            for (let i = 0; i < root.trackIds.length; ++i)
+                backend.removeFromPlaylist(root.playlistId, root.trackIds[i])
         }
     }
 
     MenuSeparator {
-        visible: !menu.isBulk
+        visible: !root.isBulk
         padding: 4
         contentItem: Rectangle {
             implicitHeight: 1
-            color: menu.borderColor
+            color: root.borderColor
         }
     }
 
     StyledMenuItem {
         objectName: "contextGoToAlbum"
-        visible: !menu.isBulk && menu.primaryAlbum !== ""
+        visible: !root.isBulk && root.primaryAlbum !== ""
         text: qsTr("Go to album")
-        onTriggered: menu.goToAlbumRequested(menu.primaryTrackId)
+        onTriggered: root.goToAlbumRequested(root.primaryTrackId)
     }
 
     StyledMenuItem {
-        visible: !menu.isBulk && menu.primaryArtist !== ""
+        visible: !root.isBulk && root.primaryArtist !== ""
         text: qsTr("Go to artist")
-        onTriggered: menu.goToArtistRequested(menu.primaryArtist)
+        onTriggered: root.goToArtistRequested(root.primaryArtist)
     }
 
     StyledMenuItem {
         objectName: "contextAlbumArtistGrouping"
-        enabled: menu.trackCount > 0
+        enabled: root.trackCount > 0
         text: qsTr("Group album artist…")
-        onTriggered: menu.groupingRequested(menu.trackIds.slice())
+        onTriggered: root.groupingRequested(root.trackIds.slice())
     }
 
     StyledMenuItem {
         objectName: "contextTrackInfo"
-        visible: !menu.isBulk && menu.primaryTrackId > 0
+        visible: !root.isBulk && root.primaryTrackId > 0
         text: qsTr("Track info & tags")
-        onTriggered: menu.infoRequested(menu.primaryTrackId)
+        onTriggered: root.infoRequested(root.primaryTrackId)
     }
 
     StyledMenuItem {
-        visible: !menu.isBulk && menu.primaryTrackId > 0
+        visible: !root.isBulk && root.primaryTrackId > 0
         text: qsTr("Show in folder")
-        onTriggered: backend.revealTrackInFolder(menu.primaryTrackId)
+        onTriggered: backend.revealTrackInFolder(root.primaryTrackId)
     }
 
     MenuSeparator {
-        visible: menu.trackCount > 0
+        visible: root.trackCount > 0
         padding: 4
         contentItem: Rectangle {
             implicitHeight: 1
-            color: menu.borderColor
+            color: root.borderColor
         }
     }
 
     StyledMenuItem {
         objectName: "contextHideFromLibrary"
-        visible: (menu.isBulk && menu.trackCount > 1) || (!menu.isBulk && menu.primaryTrackId > 0 && !menu.primaryHidden)
-        text: menu.isBulk ? qsTr("Hide %Ln tracks from library…", "", menu.trackCount) : qsTr("Hide from library…")
+        visible: (root.isBulk && root.trackCount > 1) || (!root.isBulk && root.primaryTrackId > 0 && !root.primaryHidden)
+        text: root.isBulk ? qsTr("Hide %Ln tracks from library…", "", root.trackCount) : qsTr("Hide from library…")
         onTriggered: {
-            if (menu.isBulk)
-                menu.hideTracksRequested(menu.trackIds.slice())
+            if (root.isBulk)
+                root.hideTracksRequested(root.trackIds.slice())
             else
-                menu.hideRequested(menu.primaryTrackId)
+                root.hideRequested(root.primaryTrackId)
         }
     }
 
     StyledMenuItem {
         objectName: "contextManageHidden"
-        visible: !menu.isBulk && menu.primaryTrackId > 0 && menu.primaryHidden
+        visible: !root.isBulk && root.primaryTrackId > 0 && root.primaryHidden
         text: qsTr("Manage hidden tracks…")
-        onTriggered: menu.manageHiddenRequested()
+        onTriggered: root.manageHiddenRequested()
     }
 }

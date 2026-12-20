@@ -330,9 +330,34 @@ Item {
             spacing: 22
             RowLayout {
                 Layout.fillWidth: true
+                spacing: 8
                 Item { Layout.fillWidth: true }
-                Button { objectName: "homeRefreshButton"; text: backend.homeRecommendationsState === "error" ? qsTr("Retry") : qsTr("Refresh"); onClicked: root.refresh() }
-                Button { objectName: "homeCustomizeButton"; text: root.customizing ? qsTr("Done") : qsTr("Customize"); onClicked: root.customizing = !root.customizing }
+                SleekButton {
+                    objectName: "homeRefreshButton"
+                    text: backend.homeRecommendationsState === "error" ? qsTr("Retry") : qsTr("Refresh")
+                    variant: "subtle"
+                    focusPolicy: Qt.TabFocus
+                    activeFocusOnTab: true
+                    accentColor: root.appAccent
+                    accentForeground: root.appAccentForeground
+                    foregroundColor: root.appForeground
+                    mutedColor: root.mutedColor
+                    reducedMotion: root.reducedMotion
+                    onClicked: root.refresh()
+                }
+                SleekButton {
+                    objectName: "homeCustomizeButton"
+                    text: root.customizing ? qsTr("Done") : qsTr("Customize")
+                    variant: root.customizing ? "primary" : "subtle"
+                    focusPolicy: Qt.TabFocus
+                    activeFocusOnTab: true
+                    accentColor: root.appAccent
+                    accentForeground: root.appAccentForeground
+                    foregroundColor: root.appForeground
+                    mutedColor: root.mutedColor
+                    reducedMotion: root.reducedMotion
+                    onClicked: root.customizing = !root.customizing
+                }
             }
             ColumnLayout {
                 visible: root.customizing
@@ -388,14 +413,38 @@ Item {
                         currentIndex: root.compact ? 1 : 0
                         onActivated: backend.setHomePreferences({ version: 3, density: currentIndex === 1 ? "compact" : "comfortable", sections: root.preferences.sections })
                     }
-                    Button { objectName: "homeResetButton"; text: qsTr("Reset Home"); onClicked: backend.resetHomePreferences() }
+                    SleekButton {
+                        objectName: "homeResetButton"
+                        text: qsTr("Reset Home")
+                        variant: "subtle"
+                        focusPolicy: Qt.TabFocus
+                        activeFocusOnTab: true
+                        accentColor: root.appAccent
+                        accentForeground: root.appAccentForeground
+                        foregroundColor: root.appForeground
+                        mutedColor: root.mutedColor
+                        reducedMotion: root.reducedMotion
+                        onClicked: backend.resetHomePreferences()
+                    }
                 }
             }
             ColumnLayout {
                 visible: root.allSectionsHidden
                 Layout.fillWidth: true
                 Label { objectName: "homeAllHidden"; text: qsTr("All Home sections are hidden."); color: root.secondaryText; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-                Button { objectName: "homeShowCustomization"; text: qsTr("Customize"); onClicked: root.customizing = true }
+                SleekButton {
+                    objectName: "homeShowCustomization"
+                    text: qsTr("Customize")
+                    variant: "subtle"
+                    focusPolicy: Qt.TabFocus
+                    activeFocusOnTab: true
+                    accentColor: root.appAccent
+                    accentForeground: root.appAccentForeground
+                    foregroundColor: root.appForeground
+                    mutedColor: root.mutedColor
+                    reducedMotion: root.reducedMotion
+                    onClicked: root.customizing = true
+                }
             }
             Label {
                 objectName: "homeSnapshotStatus"
@@ -436,11 +485,24 @@ Item {
                             CoverArt { Layout.preferredWidth: root.compact ? 56 : 78; Layout.preferredHeight: Layout.preferredWidth; artworkUrl: backend.currentArtworkUrl; accentColor: backend.currentArtworkAccent }
                             ColumnLayout {
                                 Layout.fillWidth: true
-                                Label { text: qsTr("CONTINUE LISTENING"); color: root.panelSecondaryText; font.pixelSize: 10; font.bold: true; font.letterSpacing: 1 }
-                                Label { text: backend.currentTitle; color: root.appForeground; font.pixelSize: 16; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-                                Label { text: backend.currentArtist; color: root.panelSecondaryText; elide: Text.ElideRight; Layout.fillWidth: true }
+                                Label { text: qsTr("CONTINUE LISTENING"); color: root.panelSecondaryText; font.pixelSize: 10; font.bold: true; font.letterSpacing: 1; horizontalAlignment: Text.AlignLeft; Layout.fillWidth: true }
+                                Label { text: backend.currentTitle; color: root.appForeground; font.pixelSize: 16; font.bold: true; elide: Text.ElideRight; horizontalAlignment: Text.AlignLeft; Layout.fillWidth: true }
+                                Label { text: backend.currentArtist; color: root.panelSecondaryText; elide: Text.ElideRight; horizontalAlignment: Text.AlignLeft; Layout.fillWidth: true }
                             }
-                            Button { objectName: "homeResumeButton"; text: backend.playing ? qsTr("Pause") : qsTr("Resume"); onClicked: backend.playing ? backend.pausePlayback() : backend.resumePlayback() }
+                            SleekButton {
+                                objectName: "homeResumeButton"
+                                text: backend.playing ? qsTr("Pause") : qsTr("Resume")
+                                iconName: backend.playing ? "pause" : "play"
+                                variant: "primary"
+                                focusPolicy: Qt.TabFocus
+                                activeFocusOnTab: true
+                                accentColor: root.appAccent
+                                accentForeground: root.appAccentForeground
+                                foregroundColor: root.appForeground
+                                mutedColor: root.mutedColor
+                                reducedMotion: root.reducedMotion
+                                onClicked: backend.playing ? backend.pausePlayback() : backend.resumePlayback()
+                            }
                         }
                     }
                     GridLayout {
@@ -563,6 +625,8 @@ Item {
                                                 text: mixCard.modelData.subtitle
                                                 color: mixCardHover.hovered && mixCard.isEligible ? root.surfaceSecondaryText : root.panelSecondaryText
                                                 font.pixelSize: 12
+                                                wrapMode: Text.WordWrap
+                                                maximumLineCount: 2
                                                 elide: Text.ElideRight
                                                 Layout.fillWidth: true
                                             }
@@ -613,7 +677,7 @@ Item {
                                             objectName: "homeMixPreview_" + mixCard.modelData.id
                                             text: qsTr("Preview")
                                             variant: "subtle"
-                                            focusPolicy: Qt.StrongFocus
+                                            focusPolicy: Qt.TabFocus
                                             activeFocusOnTab: true
                                             accentColor: root.appAccent
                                             accentForeground: root.appAccentForeground
@@ -627,7 +691,7 @@ Item {
                                             text: qsTr("Play")
                                             iconName: "play"
                                             variant: "primary"
-                                            focusPolicy: Qt.StrongFocus
+                                            focusPolicy: Qt.TabFocus
                                             activeFocusOnTab: true
                                             accentColor: root.appAccent
                                             accentForeground: root.appAccentForeground
@@ -754,7 +818,19 @@ Item {
                     }
                 }
             }
-            Button { objectName: "homeBrowseButton"; text: qsTr("Browse all songs"); onClicked: root.browseRequested() }
+            SleekButton {
+                objectName: "homeBrowseButton"
+                text: qsTr("Browse all songs")
+                variant: "subtle"
+                focusPolicy: Qt.TabFocus
+                activeFocusOnTab: true
+                accentColor: root.appAccent
+                accentForeground: root.appAccentForeground
+                foregroundColor: root.appForeground
+                mutedColor: root.mutedColor
+                reducedMotion: root.reducedMotion
+                onClicked: root.browseRequested()
+            }
         }
     }
 
@@ -779,6 +855,8 @@ Item {
         }
 
         contentItem: ColumnLayout {
+            LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
+            LayoutMirroring.childrenInherit: true
             spacing: 14
             RowLayout {
                 Layout.fillWidth: true
@@ -819,7 +897,7 @@ Item {
                     objectName: "homeMixPreviewClose"
                     text: qsTr("Close")
                     variant: "ghost"
-                    focusPolicy: Qt.StrongFocus
+                    focusPolicy: Qt.TabFocus
                     activeFocusOnTab: true
                     accentColor: root.appAccent
                     accentForeground: root.appAccentForeground
@@ -867,7 +945,7 @@ Item {
                     iconName: "play"
                     variant: "primary"
                     enabled: root.previewMix !== null && Boolean(root.previewMix.eligible)
-                    focusPolicy: Qt.StrongFocus
+                    focusPolicy: Qt.TabFocus
                     activeFocusOnTab: true
                     accentColor: root.appAccent
                     accentForeground: root.appAccentForeground
@@ -883,7 +961,7 @@ Item {
                     objectName: "homeMixPreviewRefresh"
                     text: qsTr("Refresh mix")
                     variant: "subtle"
-                    focusPolicy: Qt.StrongFocus
+                    focusPolicy: Qt.TabFocus
                     activeFocusOnTab: true
                     accentColor: root.appAccent
                     accentForeground: root.appAccentForeground
@@ -897,7 +975,7 @@ Item {
                     text: qsTr("Save as playlist")
                     variant: "subtle"
                     enabled: root.previewMix !== null && Boolean(root.previewMix.eligible)
-                    focusPolicy: Qt.StrongFocus
+                    focusPolicy: Qt.TabFocus
                     activeFocusOnTab: true
                     accentColor: root.appAccent
                     accentForeground: root.appAccentForeground

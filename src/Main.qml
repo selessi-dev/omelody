@@ -413,6 +413,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+,"; enabled: !win.anyModalOpen; onActivated: { if (!win.miniPlayer) win.toggleSettings() } }
     Shortcut { sequence: "S"; enabled: !win.typing && !win.miniPlayer && !win.settingsOpen; onActivated: win.toggleStats() }
     Shortcut { sequence: "Ctrl+F"; enabled: !win.anyModalOpen; onActivated: { win.fullscreenVisualizer = false; win.visualizerOpen = false; win.lyricsOpen = false; win.settingsOpen = false; searchField.forceActiveFocus(); searchField.selectAll() } }
+    Shortcut { sequence: "0"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(5) }
     Shortcut { sequence: "1"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(0) }
     Shortcut { sequence: "2"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(1) }
     Shortcut { sequence: "3"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(2) }
@@ -3015,8 +3016,8 @@ ApplicationWindow {
                                                         spacing: 6
 
                                                         Rectangle {
-                                                            width: 11
-                                                            height: 11
+                                                            Layout.preferredWidth: 11
+                                                            Layout.preferredHeight: 11
                                                             radius: 5.5
                                                             border.width: 1
                                                             border.color: Qt.alpha(win.appForeground, 0.28)
@@ -4718,7 +4719,7 @@ ApplicationWindow {
                                                     }
                                                 }
 
-                                                Rectangle { Layout.fillWidth: true; height: 1; color: win.borderColor }
+                                                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: win.borderColor }
 
                                                 RowLayout {
                                                     Layout.fillWidth: true
@@ -6840,7 +6841,7 @@ ApplicationWindow {
                     { keys: "Ctrl+← / →", action: qsTr("Previous or next track") },
                     { keys: "Ctrl+M", action: qsTr("Mute or unmute") },
                     { keys: "Ctrl+F", action: qsTr("Search library") },
-                    { keys: "1 – 5", action: qsTr("Switch library views") },
+                    { keys: "0 – 6", action: qsTr("Switch library views") },
                     { keys: "V", action: qsTr("Toggle visualizer") },
                     { keys: "F", action: qsTr("Toggle fullscreen visualizer") },
                     { keys: "N", action: qsTr("Show or hide the now playing pane") },

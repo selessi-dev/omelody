@@ -568,7 +568,7 @@ Item {
                                     }
                                 }
 
-                                Rectangle { Layout.fillWidth: true; height: 1; color: root.borderColor }
+                                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: root.borderColor }
 
                                 RowLayout {
                                     Layout.fillWidth: true
@@ -585,7 +585,7 @@ Item {
                                     }
                                 }
 
-                                Rectangle { Layout.fillWidth: true; height: 1; color: root.borderColor }
+                                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: root.borderColor }
 
                                 RowLayout {
                                     Layout.fillWidth: true
