@@ -195,7 +195,11 @@ ArtworkResult ArtworkCache::storeBytes(const QByteArray &data, const QString &ex
         return {};
 
     const QString hash = QString::fromLatin1(QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex());
-    const QString ext = extensionHint.isEmpty() ? QStringLiteral("jpg") : extensionHint;
+    static const QSet<QString> kAllowedExts = {
+        QStringLiteral("jpg"), QStringLiteral("png"), QStringLiteral("gif"), QStringLiteral("webp")
+    };
+    const QString loweredHint = extensionHint.trimmed().toLower();
+    const QString ext = kAllowedExts.contains(loweredHint) ? loweredHint : QStringLiteral("jpg");
 
     // Fast path: already cached on disk (and likely accent already in memory).
     const QString cachedJpg = m_directory + QLatin1Char('/') + hash + QStringLiteral(".jpg");
@@ -286,15 +290,23 @@ ArtworkResult ArtworkCache::storeSidecar(const QString &directoryPath) {
     };
 
     QDir dir(directoryPath);
-    const QFileInfoList entries = dir.entryInfoList(QDir::Files | QDir::Readable);
+    const QString parentCanon = dir.canonicalPath();
+    if (parentCanon.isEmpty())
+        return {};
+    const QFileInfoList entries = dir.entryInfoList(QDir::Files | QDir::Readable | QDir::NoSymLinks);
     for (const QFileInfo &info : entries) {
+        if (info.isSymLink())
+            continue;
         const QString stem = info.completeBaseName().toLower();
         const QString ext = info.suffix().toLower();
         if (!kNames.contains(stem) || !kExts.contains(ext))
             continue;
         if (info.size() <= 0 || info.size() > kMaxArtworkBytes)
             continue;
-        QFile f(info.absoluteFilePath());
+        const QString canon = info.canonicalFilePath();
+        if (canon.isEmpty() || QFileInfo(canon).absolutePath() != parentCanon)
+            continue;
+        QFile f(canon);
         if (!f.open(QIODevice::ReadOnly))
             continue;
         const QByteArray bytes = f.read(kMaxArtworkBytes + 1);
@@ -361,19 +373,30 @@ ScanOutcome LibraryScanner::scanFolder(const QString &rootPath, ArtworkCache &ar
         return outcome;
     }
 
+    const QString canonicalRoot = rootInfo.canonicalFilePath();
+    if (canonicalRoot.isEmpty()) {
+        outcome.error = QStringLiteral("The selected music folder does not exist or is not a directory: %1").arg(rootPath);
+        return outcome;
+    }
+    const QString canonicalPrefix = canonicalRoot.endsWith(QLatin1Char('/'))
+                                        ? canonicalRoot
+                                        : (canonicalRoot + QLatin1Char('/'));
+
     QSet<QString> seenPaths;
     QHash<QString, ArtworkResult> sidecarByDir;
 
-    QDirIterator it(rootPath, QDir::Files | QDir::Readable, QDirIterator::Subdirectories);
+    QDirIterator it(rootPath, QDir::Files | QDir::Readable | QDir::NoSymLinks, QDirIterator::Subdirectories);
     while (it.hasNext()) {
         const QString filePath = it.next();
         if (!isSupportedExtension(filePath))
             continue;
 
-        outcome.report.discovered += 1;
         const QFileInfo info(filePath);
+        if (info.isSymLink())
+            continue;
+        outcome.report.discovered += 1;
         const QString canonical = info.canonicalFilePath();
-        if (canonical.isEmpty()) {
+        if (canonical.isEmpty() || !canonical.startsWith(canonicalPrefix)) {
             outcome.report.warnings << QStringLiteral("%1: could not resolve path").arg(filePath);
             continue;
         }
@@ -479,7 +502,7 @@ bool LibraryScanner::writeTrackTags(const QString &filePath, Track &track, QStri
         return false;
     }
     const QString canonical = info.canonicalFilePath();
-    if (canonical.isEmpty() || !isSupportedExtension(canonical)) {
+    if (canonical.isEmpty() || canonical != filePath || !isSupportedExtension(canonical)) {
         if (error)
             *error = QStringLiteral("Unsupported audio file for tag editing.");
         return false;
@@ -519,7 +542,7 @@ bool LibraryScanner::writeTrackTags(const QString &filePath, Track &track, QStri
         return false;
     }
 
-    const QFileInfo updatedInfo(filePath);
+    const QFileInfo updatedInfo(canonical);
     track.fileSize = updatedInfo.size();
     track.modifiedAt = updatedInfo.lastModified().toMSecsSinceEpoch();
     return true;

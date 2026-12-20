@@ -429,7 +429,7 @@ public:
     Q_INVOKABLE void toggleFavorite(qint64 trackId);
     Q_INVOKABLE void setTracksFavorite(const QVariantList &trackIds, bool favorite);
     Q_INVOKABLE void selectPlaylist(qint64 playlistId);
-    Q_INVOKABLE void createPlaylist(const QString &name);
+    Q_INVOKABLE qint64 createPlaylist(const QString &name);
     Q_INVOKABLE void renamePlaylist(qint64 playlistId, const QString &name);
     Q_INVOKABLE void deletePlaylist(qint64 playlistId);
     Q_INVOKABLE void addToPlaylist(qint64 playlistId, qint64 trackId);
@@ -642,6 +642,7 @@ private:
     bool m_errorIsGroupingOwned = false;
     QVector<PendingScan> m_pendingScans;
     QFutureWatcher<ScanOutcome> m_scanWatcher;
+    QFutureWatcher<QHash<QString, QString>> m_accentsWatcher;
     std::unique_ptr<QEventLoopLocker> m_scanLocker;
     PendingScan m_activeScan;
     QProcess m_youtubeProcess;

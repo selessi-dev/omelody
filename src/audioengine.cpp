@@ -108,9 +108,11 @@ void onAboutToFinishCallback(GstElement *, gpointer userData) {
 
 GstBusSyncReply onBusSyncMessage(GstBus *, GstMessage *message, gpointer userData) {
     auto *engine = static_cast<AudioEngine *>(userData);
+    const quint64 gen = engine->playbackGeneration();
     switch (GST_MESSAGE_TYPE(message)) {
     case GST_MESSAGE_EOS:
-        QMetaObject::invokeMethod(engine, &AudioEngine::onBusEos, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(
+            engine, [engine, gen] { engine->onBusEos(gen); }, Qt::QueuedConnection);
         break;
     case GST_MESSAGE_ERROR: {
         GError *err = nullptr;
@@ -119,24 +121,27 @@ GstBusSyncReply onBusSyncMessage(GstBus *, GstMessage *message, gpointer userDat
         if (err)
             g_error_free(err);
         QMetaObject::invokeMethod(
-            engine, [engine, text] { engine->onBusError(text); }, Qt::QueuedConnection);
+            engine, [engine, gen, text] { engine->onBusError(gen, text); }, Qt::QueuedConnection);
         break;
     }
     case GST_MESSAGE_BUFFERING: {
         gint percent = 100;
         gst_message_parse_buffering(message, &percent);
         QMetaObject::invokeMethod(
-            engine, [engine, percent] { engine->onBusBuffering(percent); }, Qt::QueuedConnection);
+            engine, [engine, gen, percent] { engine->onBusBuffering(gen, percent); }, Qt::QueuedConnection);
         break;
     }
     case GST_MESSAGE_DURATION_CHANGED:
-        QMetaObject::invokeMethod(engine, &AudioEngine::onBusDurationChanged, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(
+            engine, [engine, gen] { engine->onBusDurationChanged(gen); }, Qt::QueuedConnection);
         break;
     case GST_MESSAGE_ASYNC_DONE:
-        QMetaObject::invokeMethod(engine, &AudioEngine::onBusAsyncDone, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(
+            engine, [engine, gen] { engine->onBusAsyncDone(gen); }, Qt::QueuedConnection);
         break;
     case GST_MESSAGE_STREAM_START:
-        QMetaObject::invokeMethod(engine, &AudioEngine::onBusStreamStart, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(
+            engine, [engine, gen] { engine->onBusStreamStart(gen); }, Qt::QueuedConnection);
         break;
     default:
         break;
@@ -520,6 +525,7 @@ bool AudioEngine::playFile(const QString &filePath, int fallbackDurationSeconds,
     if (!ensurePipeline(error))
         return false;
 
+    m_playbackGeneration.fetch_add(1, std::memory_order_acq_rel);
     m_gaplessQueued.store(false, std::memory_order_relaxed);
     m_crossfadeTriggered = false;
     m_currentFilePath = filePath;
@@ -607,9 +613,11 @@ bool AudioEngine::resume(QString *error) {
 }
 
 void AudioEngine::stop() {
+    m_playbackGeneration.fetch_add(1, std::memory_order_acq_rel);
     m_listeningProgress.reset();
     m_positionTimer.stop();
     m_fadeTimer.stop();
+    m_playbackGeneration.fetch_add(1, std::memory_order_acq_rel);
     m_gaplessQueued.store(false, std::memory_order_relaxed);
     m_pendingSeekSeconds = -1.0;
     m_playAfterPendingSeek = false;
@@ -638,6 +646,9 @@ bool AudioEngine::seek(double positionSeconds, QString *error) {
         return false;
     }
     resetAnalysisBuffers();
+    m_pendingSeekSeconds = -1.0;
+    m_playAfterPendingSeek = false;
+    m_gaplessQueued.store(false, std::memory_order_relaxed);
     m_crossfadeTriggered = false;
     m_listeningProgress.reset();
     if (m_fadeVolume && !m_fadingIn)
@@ -762,6 +773,7 @@ void AudioEngine::rebuildFilterAndRestore() {
     const Status prevStatus = m_status;
     const double savedPos = m_positionSeconds;
 
+    m_playbackGeneration.fetch_add(1, std::memory_order_acq_rel);
     gst_element_set_state(m_playbin, GST_STATE_NULL);
     if (GstElement *filter = buildAudioFilterBin())
         g_object_set(m_playbin, "audio-filter", filter, nullptr);
@@ -775,6 +787,7 @@ void AudioEngine::rebuildFilterAndRestore() {
 bool AudioEngine::setOutputDevice(const QString &deviceId, QString *error) {
     if (m_outputDeviceId == deviceId)
         return true;
+    const QString prevDeviceId = m_outputDeviceId;
     m_outputDeviceId = deviceId;
     m_listeningProgress.reset();
 
@@ -784,10 +797,16 @@ bool AudioEngine::setOutputDevice(const QString &deviceId, QString *error) {
     const Status prevStatus = m_status;
     const double savedPos = m_positionSeconds;
 
+    m_playbackGeneration.fetch_add(1, std::memory_order_acq_rel);
     gst_element_set_state(m_playbin, GST_STATE_NULL);
     if (GstElement *sink = createSinkForDevice(m_outputDeviceId)) {
         g_object_set(m_playbin, "audio-sink", sink, nullptr);
     } else {
+        m_outputDeviceId = prevDeviceId;
+        m_positionTimer.stop();
+        m_fadeTimer.stop();
+        m_status = Status::Stopped;
+        Q_EMIT statusChanged();
         if (error)
             *error = QStringLiteral("Could not initialize selected audio output device.");
         return false;
@@ -797,6 +816,10 @@ bool AudioEngine::setOutputDevice(const QString &deviceId, QString *error) {
         m_pendingSeekSeconds = savedPos > 0.5 ? savedPos : -1.0;
         if (gst_element_set_state(m_playbin, prevStatus == Status::Playing ? GST_STATE_PLAYING : GST_STATE_PAUSED)
             == GST_STATE_CHANGE_FAILURE) {
+            m_positionTimer.stop();
+            m_fadeTimer.stop();
+            m_status = Status::Stopped;
+            Q_EMIT statusChanged();
             if (error)
                 *error = QStringLiteral("Audio output device failed to start.");
             return false;
@@ -820,7 +843,9 @@ void AudioEngine::handleAboutToFinish() {
     g_object_set(m_playbin, "uri", next.constData(), nullptr);
 }
 
-void AudioEngine::onBusStreamStart() {
+void AudioEngine::onBusStreamStart(quint64 generation) {
+    if (generation != m_playbackGeneration.load(std::memory_order_acquire))
+        return;
     if (!m_gaplessQueued.exchange(false, std::memory_order_relaxed))
         return;
     m_listeningProgress.reset();
@@ -830,7 +855,9 @@ void AudioEngine::onBusStreamStart() {
     Q_EMIT positionChanged();
 }
 
-void AudioEngine::onBusAsyncDone() {
+void AudioEngine::onBusAsyncDone(quint64 generation) {
+    if (generation != m_playbackGeneration.load(std::memory_order_acquire))
+        return;
     if (m_pendingSeekSeconds > 0.0 && m_playbin) {
         const double target = m_pendingSeekSeconds;
         const bool shouldPlay = m_playAfterPendingSeek;
@@ -910,7 +937,9 @@ void AudioEngine::refreshTiming() {
     }
 }
 
-void AudioEngine::onBusEos() {
+void AudioEngine::onBusEos(quint64 generation) {
+    if (generation != m_playbackGeneration.load(std::memory_order_acquire))
+        return;
     m_positionTimer.stop();
     m_fadeTimer.stop();
     if (m_crossfadeTriggered) {
@@ -920,13 +949,19 @@ void AudioEngine::onBusEos() {
     Q_EMIT endOfStream();
 }
 
-void AudioEngine::onBusError(const QString &message) {
+void AudioEngine::onBusError(quint64 generation, const QString &message) {
+    if (generation != m_playbackGeneration.load(std::memory_order_acquire))
+        return;
     m_positionTimer.stop();
     m_fadeTimer.stop();
     Q_EMIT playbackError(message);
 }
 
-void AudioEngine::onBusBuffering(int percent) {
+void AudioEngine::onBusBuffering(quint64 generation, int percent) {
+    if (generation != m_playbackGeneration.load(std::memory_order_acquire))
+        return;
+    if (m_status == Status::Stopped || m_status == Status::Paused)
+        return;
     const Status next = percent < 100 ? Status::Buffering : Status::Playing;
     if (next != m_status) {
         m_listeningProgress.reset();
@@ -939,7 +974,9 @@ void AudioEngine::onBusBuffering(int percent) {
     }
 }
 
-void AudioEngine::onBusDurationChanged() {
+void AudioEngine::onBusDurationChanged(quint64 generation) {
+    if (generation != m_playbackGeneration.load(std::memory_order_acquire))
+        return;
     refreshTiming();
 }
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QFutureWatcher>
 #include <QObject>
 #include <QSet>
 #include <QString>
@@ -9,8 +10,8 @@
 #include <memory>
 
 #include "models.h"
+#include "scanner.h"
 
-class ArtworkCache;
 class Database;
 class QNetworkAccessManager;
 class QNetworkReply;
@@ -62,6 +63,7 @@ private:
     std::function<QNetworkAccessManager *()> m_networkProvider;
     std::unique_ptr<QNetworkAccessManager> m_ownedNetwork;
     QSet<QNetworkReply *> m_activeReplies;
+    QSet<QFutureWatcher<ArtworkResult> *> m_activeWatchers;
     QVector<Album> m_pending;
     int m_nextIndex = 0;
     int m_inFlight = 0;

@@ -255,9 +255,18 @@ bool Database::open(const QString &path, QString *error) {
               "PRAGMA cache_size = -16000;"
               "PRAGMA mmap_size = 67108864;",
               error)) {
+        sqlite3_close(m_db);
+        m_db = nullptr;
+        m_path.clear();
         return false;
     }
-    return migrate(error);
+    if (!migrate(error)) {
+        sqlite3_close(m_db);
+        m_db = nullptr;
+        m_path.clear();
+        return false;
+    }
+    return true;
 }
 
 bool Database::openReadOnly(const QString &path, QString *error) {
@@ -1890,7 +1899,11 @@ bool Database::updateArtworkAccents(const QHash<QString, QString> &accentByPath,
             return false;
         }
     }
-    return exec("COMMIT;", error);
+    if (!exec("COMMIT;", error)) {
+        exec("ROLLBACK;");
+        return false;
+    }
+    return true;
 }
 
 QSet<qint64> Database::favoriteTrackIds() const {
@@ -2222,7 +2235,11 @@ bool Database::movePlaylistTrack(qint64 playlistId, qint64 trackId, int toIndex,
             return false;
         }
     }
-    return exec("COMMIT;", error);
+    if (!exec("COMMIT;", error)) {
+        exec("ROLLBACK;");
+        return false;
+    }
+    return true;
 }
 
 ListeningStats Database::listeningStats(int days) const {
@@ -2837,7 +2854,11 @@ bool Database::replaceQueue(QVector<QueueItem> &items, const PlaybackSettings &s
             return false;
         }
     }
-    return exec("COMMIT;", error);
+    if (!exec("COMMIT;", error)) {
+        exec("ROLLBACK;");
+        return false;
+    }
+    return true;
 }
 
 qint64 Database::insertQueueItem(qint64 trackId, int position, QString *error) {
@@ -2986,7 +3007,11 @@ bool Database::removeQueueItem(qint64 queueItemId, QString *error) {
             return false;
         }
     }
-    return exec("COMMIT;", error);
+    if (!exec("COMMIT;", error)) {
+        exec("ROLLBACK;");
+        return false;
+    }
+    return true;
 }
 
 bool Database::moveQueueItem(qint64 queueItemId, int toIndex, QString *error) {
@@ -3022,7 +3047,11 @@ bool Database::moveQueueItem(qint64 queueItemId, int toIndex, QString *error) {
             return false;
         }
     }
-    return exec("COMMIT;", error);
+    if (!exec("COMMIT;", error)) {
+        exec("ROLLBACK;");
+        return false;
+    }
+    return true;
 }
 
 bool Database::reorderQueue(const QVector<qint64> &orderedIds, QString *error) {
@@ -3044,7 +3073,11 @@ bool Database::reorderQueue(const QVector<qint64> &orderedIds, QString *error) {
             return false;
         }
     }
-    return exec("COMMIT;", error);
+    if (!exec("COMMIT;", error)) {
+        exec("ROLLBACK;");
+        return false;
+    }
+    return true;
 }
 
 bool Database::clearQueue(const PlaybackSettings &settings, QString *error) {
@@ -3070,5 +3103,9 @@ bool Database::clearQueue(const PlaybackSettings &settings, QString *error) {
             return false;
         }
     }
-    return exec("COMMIT;", error);
+    if (!exec("COMMIT;", error)) {
+        exec("ROLLBACK;");
+        return false;
+    }
+    return true;
 }

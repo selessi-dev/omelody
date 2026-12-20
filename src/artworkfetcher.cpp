@@ -57,7 +57,18 @@ double wordOverlap(const QString &a, const QString &b) {
 ArtworkFetcher::ArtworkFetcher(Database &database, ArtworkCache &cache, QObject *parent)
     : QObject(parent), m_database(database), m_cache(cache) {}
 
-ArtworkFetcher::~ArtworkFetcher() = default;
+ArtworkFetcher::~ArtworkFetcher() {
+    m_cancelRequested = true;
+    const auto watchers = m_activeWatchers;
+    m_activeWatchers.clear();
+    for (auto *watcher : watchers) {
+        if (!watcher)
+            continue;
+        watcher->disconnect(this);
+        if (watcher->isRunning())
+            watcher->waitForFinished();
+    }
+}
 
 void ArtworkFetcher::setNetworkProvider(std::function<QNetworkAccessManager *()> provider) {
     m_networkProvider = std::move(provider);
@@ -270,6 +281,9 @@ void ArtworkFetcher::queryItunesAlbum(const Album &album) {
     QNetworkRequest req = NetGuard::prepareRequest(url, 9000);
 
     QNetworkReply *reply = network().get(req);
+    NetGuard::enforceRedirectPolicy(reply, [](const QUrl &u) {
+        return NetGuard::isAllowedApiUrl(u, {QStringLiteral("itunes.apple.com")});
+    });
     NetGuard::enforceResponseSizeCap(reply, NetGuard::kMaxJsonResponseBytes);
     m_activeReplies.insert(reply);
     connect(reply, &QNetworkReply::finished, this, [this, reply, album] {
@@ -331,6 +345,9 @@ void ArtworkFetcher::queryDeezerAlbum(const Album &album) {
     QNetworkRequest req = NetGuard::prepareRequest(url, 9000);
 
     QNetworkReply *reply = network().get(req);
+    NetGuard::enforceRedirectPolicy(reply, [](const QUrl &u) {
+        return NetGuard::isAllowedApiUrl(u, {QStringLiteral("api.deezer.com")});
+    });
     NetGuard::enforceResponseSizeCap(reply, NetGuard::kMaxJsonResponseBytes);
     m_activeReplies.insert(reply);
     connect(reply, &QNetworkReply::finished, this, [this, reply, album] {
@@ -395,6 +412,9 @@ void ArtworkFetcher::queryItunesSong(const Album &album) {
     QNetworkRequest req = NetGuard::prepareRequest(url, 9000);
 
     QNetworkReply *reply = network().get(req);
+    NetGuard::enforceRedirectPolicy(reply, [](const QUrl &u) {
+        return NetGuard::isAllowedApiUrl(u, {QStringLiteral("itunes.apple.com")});
+    });
     NetGuard::enforceResponseSizeCap(reply, NetGuard::kMaxJsonResponseBytes);
     m_activeReplies.insert(reply);
     connect(reply, &QNetworkReply::finished, this, [this, reply, album] {
@@ -464,6 +484,7 @@ void ArtworkFetcher::downloadCover(const Album &album, const QUrl &imageUrl, int
     QNetworkRequest req = NetGuard::prepareRequest(imageUrl, 10000);
 
     QNetworkReply *reply = network().get(req);
+    NetGuard::enforceRedirectPolicy(reply, [](const QUrl &u) { return NetGuard::isSafeArtworkUrl(u); });
     NetGuard::enforceResponseSizeCap(reply, NetGuard::kMaxArtworkResponseBytes);
     m_activeReplies.insert(reply);
     connect(reply, &QNetworkReply::finished, this, [this, reply, album, fallbackStage] {
@@ -507,7 +528,9 @@ void ArtworkFetcher::downloadCover(const Album &album, const QUrl &imageUrl, int
 
         // Decode, downscale, compute accent, and save JPEG off the GUI thread.
         auto *watcher = new QFutureWatcher<ArtworkResult>(this);
+        m_activeWatchers.insert(watcher);
         connect(watcher, &QFutureWatcher<ArtworkResult>::finished, this, [this, watcher, album, fallbackStage] {
+            m_activeWatchers.remove(watcher);
             const ArtworkResult art = watcher->result();
             watcher->deleteLater();
             if (m_cancelRequested || !m_running) {

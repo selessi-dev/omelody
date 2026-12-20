@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QFutureWatcher>
 #include <QObject>
 #include <QSet>
 #include <QString>
@@ -93,4 +94,5 @@ private:
     int m_progressTotal = 0;
     MetadataMatchReport m_report;
     QSet<QNetworkReply *> m_activeReplies;
+    QSet<QFutureWatcher<ArtworkResult> *> m_activeWatchers;
 };

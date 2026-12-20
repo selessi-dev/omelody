@@ -50,7 +50,7 @@ M3uImportReport PlaylistIO::importM3u8(const QString &filePath, Database &databa
     constexpr qint64 kMaxPlaylistBytes = 10 * 1024 * 1024;
     constexpr int kMaxPlaylistLines = 50000;
     const QFileInfo inInfo(filePath);
-    if (!inInfo.exists() || !inInfo.isFile()) {
+    if (!inInfo.exists() || !inInfo.isFile() || inInfo.isSymLink()) {
         report.error = QStringLiteral("Playlist file does not exist.");
         return report;
     }
@@ -89,9 +89,12 @@ M3uImportReport PlaylistIO::importM3u8(const QString &filePath, Database &databa
     const QDir baseDir(inInfo.absolutePath());
     QTextStream in(&file);
     int linesRead = 0;
-    while (!in.atEnd() && linesRead < kMaxPlaylistLines) {
+    qint64 bytesRead = 0;
+    while (!in.atEnd() && linesRead < kMaxPlaylistLines && bytesRead < kMaxPlaylistBytes) {
         ++linesRead;
-        QString line = in.readLine().trimmed();
+        const QString rawLine = in.readLine(4096);
+        bytesRead += rawLine.toUtf8().size() + 1;
+        QString line = rawLine.trimmed();
         if (line.isEmpty() || line.startsWith('#'))
             continue;
 

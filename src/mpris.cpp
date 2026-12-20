@@ -78,8 +78,20 @@ QStringList MprisRootAdaptor::supportedMimeTypes() const {
 }
 
 void MprisRootAdaptor::Raise() {
+    QWindow *mini = nullptr;
     for (QWindow *w : QGuiApplication::topLevelWindows()) {
-        if (w->objectName() == QStringLiteral("miniWindow") && !w->isVisible())
+        if (w->objectName() == QStringLiteral("miniWindow") && w->isVisible()) {
+            mini = w;
+            break;
+        }
+    }
+    if (mini) {
+        mini->raise();
+        mini->requestActivate();
+        return;
+    }
+    for (QWindow *w : QGuiApplication::topLevelWindows()) {
+        if (w->objectName() == QStringLiteral("miniWindow"))
             continue;
         w->show();
         w->raise();
@@ -194,14 +206,30 @@ void MprisPlayerAdaptor::SetPosition(const QDBusObjectPath &trackId, qlonglong p
     m_backend->seekPlayback(qBound(0.0, target, dur > 0.0 ? dur : 86400.0 * 30.0));
 }
 
-void MprisPlayerAdaptor::OpenUri(const QString &) {}
+void MprisPlayerAdaptor::OpenUri(const QString &uri) {
+    const QUrl url(uri);
+    if (url.isLocalFile())
+        m_backend->openExternalPath(url.toLocalFile());
+}
 
 OmelodyControlAdaptor::OmelodyControlAdaptor(MprisService *parent, Backend *backend)
     : QDBusAbstractAdaptor(parent), m_backend(backend) {}
 
 void OmelodyControlAdaptor::Raise() {
+    QWindow *mini = nullptr;
     for (QWindow *w : QGuiApplication::topLevelWindows()) {
-        if (w->objectName() == QStringLiteral("miniWindow") && !w->isVisible())
+        if (w->objectName() == QStringLiteral("miniWindow") && w->isVisible()) {
+            mini = w;
+            break;
+        }
+    }
+    if (mini) {
+        mini->raise();
+        mini->requestActivate();
+        return;
+    }
+    for (QWindow *w : QGuiApplication::topLevelWindows()) {
+        if (w->objectName() == QStringLiteral("miniWindow"))
             continue;
         w->show();
         w->raise();

@@ -18,7 +18,7 @@ constexpr qint64 kMaxLyricsBytes = 512 * 1024;
 
 QString readBoundedUtf8File(const QString &path) {
     const QFileInfo info(path);
-    if (!info.exists() || !info.isFile() || info.size() <= 0 || info.size() > kMaxLyricsBytes)
+    if (!info.exists() || !info.isFile() || info.isSymLink() || info.size() <= 0 || info.size() > kMaxLyricsBytes)
         return {};
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly | QIODevice::Text))
@@ -33,8 +33,17 @@ QString findDirectSidecarLrc(const QString &audioPath) {
     const QFileInfo info(audioPath);
     if (!info.exists())
         return {};
+    const QString parentCanon = QDir(info.absolutePath()).canonicalPath();
+    if (parentCanon.isEmpty())
+        return {};
     const QString direct = info.absolutePath() + QLatin1Char('/') + info.completeBaseName() + QStringLiteral(".lrc");
-    return QFileInfo::exists(direct) ? direct : QString{};
+    const QFileInfo directInfo(direct);
+    if (!directInfo.exists() || !directInfo.isFile() || directInfo.isSymLink())
+        return {};
+    const QString directCanon = directInfo.canonicalFilePath();
+    if (directCanon.isEmpty() || QFileInfo(directCanon).absolutePath() != parentCanon)
+        return {};
+    return directCanon;
 }
 
 QString findSidecarLrc(const QString &audioPath) {
@@ -45,14 +54,21 @@ QString findSidecarLrc(const QString &audioPath) {
     const QFileInfo info(audioPath);
     if (!info.exists())
         return {};
+    const QString parentCanon = QDir(info.absolutePath()).canonicalPath();
+    if (parentCanon.isEmpty())
+        return {};
 
     // Case-insensitive stem fallback
     const QString wantedStem = info.completeBaseName().toLower();
     QDir dir(info.absolutePath());
-    for (const QFileInfo &entry : dir.entryInfoList(QDir::Files | QDir::Readable)) {
+    for (const QFileInfo &entry : dir.entryInfoList(QDir::Files | QDir::Readable | QDir::NoSymLinks)) {
+        if (entry.isSymLink())
+            continue;
         if (entry.suffix().compare(QStringLiteral("lrc"), Qt::CaseInsensitive) == 0
             && entry.completeBaseName().toLower() == wantedStem) {
-            return entry.absoluteFilePath();
+            const QString entryCanon = entry.canonicalFilePath();
+            if (!entryCanon.isEmpty() && QFileInfo(entryCanon).absolutePath() == parentCanon)
+                return entryCanon;
         }
     }
     return {};

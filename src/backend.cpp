@@ -601,11 +601,9 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
                     f.close();
                 return;
             }
-            auto *watcher = new QFutureWatcher<QHash<QString, QString>>(this);
-            connect(watcher, &QFutureWatcher<QHash<QString, QString>>::finished, this,
-                    [this, watcher, accentMarker] {
-                        const QHash<QString, QString> updated = watcher->result();
-                        watcher->deleteLater();
+            connect(&m_accentsWatcher, &QFutureWatcher<QHash<QString, QString>>::finished, this,
+                    [this, accentMarker] {
+                        const QHash<QString, QString> updated = m_accentsWatcher.result();
                         if (!updated.isEmpty()) {
                             m_database.updateArtworkAccents(updated);
                             for (QueueItem &qi : m_queue) {
@@ -622,7 +620,7 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
                         if (f.open(QIODevice::WriteOnly))
                             f.close();
                     });
-            watcher->setFuture(QtConcurrent::run([paths = artPaths]() {
+            m_accentsWatcher.setFuture(QtConcurrent::run([paths = artPaths]() {
                 QHash<QString, QString> out;
                 for (const QString &p : paths) {
                     const QImage img(p);
@@ -659,7 +657,9 @@ Backend::~Backend() {
     if (m_youtubeProcess.state() != QProcess::NotRunning) {
         m_youtubeProcess.disconnect(this);
 #ifdef Q_OS_UNIX
-        ::kill(-static_cast<pid_t>(m_youtubeProcess.processId()), SIGKILL);
+        const qint64 pid = m_youtubeProcess.processId();
+        if (pid > 0)
+            ::kill(-static_cast<pid_t>(pid), SIGKILL);
 #endif
         m_youtubeProcess.kill();
         m_youtubeProcess.waitForFinished();
@@ -673,6 +673,10 @@ Backend::~Backend() {
     } else if (hadPendingSettings) {
         persistSettings();
     }
+    disconnect(&m_accentsWatcher, nullptr, this, nullptr);
+    if (m_accentsWatcher.isRunning())
+        m_accentsWatcher.waitForFinished();
+    disconnect(&m_scanWatcher, nullptr, this, nullptr);
     if (m_scanWatcher.isRunning())
         m_scanWatcher.waitForFinished();
 }
@@ -828,6 +832,8 @@ bool Backend::openExternalPath(const QString &rawPath) {
         return false;
     if (path.startsWith(QStringLiteral("file://"), Qt::CaseInsensitive))
         path = QUrl(path).toLocalFile();
+    if (path.isEmpty())
+        return false;
 
     const QFileInfo info(path);
     if (!info.exists())
@@ -836,16 +842,17 @@ bool Backend::openExternalPath(const QString &rawPath) {
     const QString canonical = info.canonicalFilePath();
     if (canonical.isEmpty())
         return false;
+    const QFileInfo canonInfo(canonical);
 
-    if (info.isDir()) {
+    if (canonInfo.isDir()) {
         scanFolder(canonical);
         return true;
     }
 
-    if (!info.isFile())
+    if (!canonInfo.isFile())
         return false;
 
-    const QString ext = info.suffix().toLower();
+    const QString ext = canonInfo.suffix().toLower();
     if (ext == QStringLiteral("m3u") || ext == QStringLiteral("m3u8")) {
         importPlaylistFile(canonical);
         return true;
@@ -862,7 +869,7 @@ bool Backend::openExternalPath(const QString &rawPath) {
     }
 
     m_pendingOpenFilePath = canonical;
-    scanFolder(info.absolutePath());
+    scanFolder(canonInfo.absolutePath());
     return true;
 }
 
@@ -1387,6 +1394,7 @@ QVariantMap Backend::removeTracksFromLibrary(const QVariantList &trackIds, bool 
         if (!m_database.excludeTracks(succeededIds, &err)) {
             setError(err);
             report.insert(QStringLiteral("error"), err);
+            report.insert(QStringLiteral("trashedCount"), static_cast<int>(succeededIds.size()));
             report.insert(QStringLiteral("failures"), failures);
             report.insert(QStringLiteral("failedCount"), static_cast<int>(failures.size()));
             return report;
@@ -1609,7 +1617,7 @@ void Backend::startDuplicateVerification(const QVector<int> &groupIndices) {
             for (int i = 0; i < tracks.size(); ++i) {
                 const QString path = tracks[i].toMap().value(QStringLiteral("path")).toString();
                 const QFileInfo fi(path);
-                if (fi.isFile() && fi.isReadable()) {
+                if (fi.isFile() && fi.isReadable() && !fi.isSymLink() && fi.canonicalFilePath() == path) {
                     sizes[i] = fi.size();
                     sizeFreq[sizes[i]] += 1;
                 }
@@ -1870,13 +1878,44 @@ void Backend::removeSource(qint64 sourceId) {
         return;
     }
     // Reload queue in case orphaned tracks were cascade-deleted.
+    const qint64 prevItemId = currentQueueItemId();
     const StoredQueue stored = m_database.loadQueue();
     m_queue = stored.items;
-    if (m_currentIndex >= m_queue.size())
-        m_currentIndex = m_queue.isEmpty() ? -1 : static_cast<int>(m_queue.size()) - 1;
+    int nextIdx = -1;
+    if (prevItemId > 0) {
+        for (int i = 0; i < m_queue.size(); ++i) {
+            if (m_queue[i].id == prevItemId) {
+                nextIdx = i;
+                break;
+            }
+        }
+    }
+    const bool activeRemoved = (prevItemId > 0 && nextIdx < 0);
+    if (nextIdx >= 0) {
+        m_currentIndex = nextIdx;
+    } else if (m_queue.isEmpty()) {
+        m_currentIndex = -1;
+    } else {
+        m_currentIndex = qBound(0, m_currentIndex, static_cast<int>(m_queue.size()) - 1);
+    }
+    m_settings.currentQueueItemId = hasCurrentTrack() ? m_queue[m_currentIndex].id : 0;
+    if (activeRemoved || m_queue.isEmpty()) {
+        finishListening(false);
+        m_audio.stop();
+        m_resumePositionSeconds = 0.0;
+        m_settings.positionSeconds = 0.0;
+        if (hasCurrentTrack())
+            loadLyricsForCurrentTrack(false);
+        else
+            m_lyricsModel.clear();
+    }
     m_queueModel.setItems(m_queue);
+    persistSettings();
+    syncGaplessNextTrack();
     reloadLibrary();
     emit playbackChanged();
+    pushMprisStatus();
+    pushMprisMetadata();
 }
 
 void Backend::fetchMissingArtwork() {
@@ -2157,7 +2196,7 @@ void Backend::revealTrackInFolder(qint64 trackId) {
     if (!found || t.path.isEmpty())
         return;
     const QString dir = QFileInfo(t.path).absolutePath();
-    if (!dir.isEmpty())
+    if (!dir.isEmpty() && QFileInfo(dir).isDir())
         QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
 }
 
@@ -2601,46 +2640,65 @@ void Backend::startCurrentTrack(double startPosition, bool fadeIn) {
         return;
     }
 
-    const Track &track = m_queue[m_currentIndex].track;
-    const QFileInfo fi(track.path);
-    if (!fi.exists() || !fi.isFile()) {
+    double curStartPos = startPosition;
+    bool curFadeIn = fadeIn;
+    while (hasCurrentTrack()) {
+        const Track &track = m_queue[m_currentIndex].track;
+        const QFileInfo fi(track.path);
+        QString err;
+        bool ok = false;
+        if (!fi.exists() || !fi.isFile()) {
+            err = tr("Skipped missing file: %1").arg(track.title);
+        } else {
+            clearError();
+            ok = m_audio.playFile(track.path, track.durationSeconds, curStartPos, curFadeIn, &err);
+        }
+
+        if (ok) {
+            m_consecutiveErrors = 0;
+            m_resumePositionSeconds = 0.0;
+            recordMeasuredPlay(track.id);
+            loadLyricsForCurrentTrack(true);
+            syncGaplessNextTrack();
+            emit playbackChanged();
+            pushMprisStatus();
+            pushMprisMetadata();
+            notifyCurrentTrack();
+            return;
+        }
+
         ++m_consecutiveErrors;
         if (m_consecutiveErrors >= static_cast<int>(m_queue.size())) {
             m_audio.stop();
-            setError(tr("No playable files were found in the queue."));
+            setError(!fi.exists() || !fi.isFile() ? tr("No playable files were found in the queue.") : err);
+            persistSettings();
             emit playbackChanged();
             pushMprisStatus();
             return;
         }
-        setError(tr("Skipped missing file: %1").arg(track.title));
-        advanceTrack(false);
-        return;
-    }
 
-    clearError();
-    QString err;
-    if (!m_audio.playFile(track.path, track.durationSeconds, startPosition, fadeIn, &err)) {
-        ++m_consecutiveErrors;
-        if (m_consecutiveErrors >= static_cast<int>(m_queue.size())) {
+        setError(err);
+        // Advance iteratively to the next track without unbounded recursion.
+        if (m_currentIndex + 1 < m_queue.size()) {
+            m_history.append(m_queue[m_currentIndex].id);
+            ++m_currentIndex;
+        } else if (m_settings.repeatMode == QStringLiteral("all")) {
+            m_history.append(m_queue[m_currentIndex].id);
+            m_currentIndex = 0;
+        } else {
             m_audio.stop();
-            setError(err);
+            m_audio.setNextFile({});
+            m_gaplessNextIndex = -1;
+            persistSettings();
             emit playbackChanged();
+            pushMprisStatus();
             return;
         }
-        setError(err);
-        advanceTrack(false);
-        return;
+        m_settings.currentQueueItemId = m_queue[m_currentIndex].id;
+        m_settings.positionSeconds = 0.0;
+        curStartPos = 0.0;
+        curFadeIn = false;
     }
-
-    m_consecutiveErrors = 0;
-    m_resumePositionSeconds = 0.0;
-    recordMeasuredPlay(track.id);
-    loadLyricsForCurrentTrack(true);
-    syncGaplessNextTrack();
-    emit playbackChanged();
-    pushMprisStatus();
-    pushMprisMetadata();
-    notifyCurrentTrack();
 }
 
 void Backend::syncGaplessNextTrack() {
@@ -3652,10 +3710,18 @@ void Backend::removeQueueItem(qint64 queueItemId) {
     syncGaplessNextTrack();
 
     if (wasCurrent) {
-        if (m_audio.status() == AudioEngine::Status::Playing)
+        if (m_audio.status() == AudioEngine::Status::Playing) {
             startCurrentTrack();
-        else
+        } else {
+            finishListening(false);
+            m_audio.stop();
+            m_resumePositionSeconds = 0.0;
+            m_settings.positionSeconds = 0.0;
+            loadLyricsForCurrentTrack(false);
             emit playbackChanged();
+            pushMprisStatus();
+            pushMprisMetadata();
+        }
     } else {
         emit playbackChanged();
     }
@@ -3698,7 +3764,14 @@ void Backend::moveQueueItem(qint64 queueItemId, int toIndex) {
 }
 
 void Backend::clearQueue() {
+    finishListening(false);
     m_audio.stop();
+    m_audio.setNextFile({});
+    m_gaplessNextIndex = -1;
+    m_listeningHistoryId = 0;
+    m_listenedMs = 0;
+    m_savedListenedMs = 0;
+    m_lyricsModel.clear();
     m_queue.clear();
     m_currentIndex = -1;
     m_history.clear();
@@ -3791,16 +3864,17 @@ void Backend::selectPlaylist(qint64 playlistId) {
     emit playlistSelectionChanged();
 }
 
-void Backend::createPlaylist(const QString &name) {
+qint64 Backend::createPlaylist(const QString &name) {
     QString err;
     const Playlist created = m_database.createPlaylist(name, &err);
     if (created.id <= 0) {
         setError(err);
-        return;
+        return 0;
     }
     clearError();
     reloadPlaylistsOnly();
     selectPlaylist(created.id);
+    return created.id;
 }
 
 void Backend::renamePlaylist(qint64 playlistId, const QString &name) {
@@ -3993,6 +4067,10 @@ void Backend::importYoutubePlaylist(const QString &url, const QString &name, con
         return;
     }
     const QString folder = parentInfo.canonicalFilePath();
+    if (folder.isEmpty()) {
+        setError(tr("Choose an existing writable download folder."));
+        return;
+    }
     clearError();
     m_youtubeFolder = folder;
     m_youtubeName = trimmedName.isEmpty() ? tr("Imported playlist") : trimmedName;
@@ -4116,12 +4194,23 @@ void Backend::chooseExportPlaylist(qint64 playlistId) {
         return;
     clearError();
     m_pendingExportPlaylistId = playlistId;
-    QString base = m_selectedPlaylistName;
-    if (base.isEmpty())
-        base = QStringLiteral("playlist");
-    base.replace('/', '_');
+    QString base = m_selectedPlaylistName.trimmed();
+    QString sanitized;
+    sanitized.reserve(base.size());
+    for (const QChar c : base) {
+        if (c.unicode() < 0x20 || c == QChar(0x7f))
+            continue;
+        if (c == QLatin1Char('/') || c == QLatin1Char('\\'))
+            sanitized.append(QLatin1Char('_'));
+        else
+            sanitized.append(c);
+    }
+    while (sanitized.startsWith(QLatin1Char('.')))
+        sanitized.remove(0, 1);
+    if (sanitized.isEmpty())
+        sanitized = QStringLiteral("playlist");
     m_picker->chooseSaveFile(QStringLiteral("export_m3u"), tr("Export M3U8 playlist"),
-                             base + QStringLiteral(".m3u8"));
+                             sanitized + QStringLiteral(".m3u8"));
 }
 
 void Backend::exportPlaylistFile(qint64 playlistId, const QString &filePath) {

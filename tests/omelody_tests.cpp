@@ -5130,6 +5130,69 @@ private slots:
         QCoreApplication::removeTranslator(&translator);
     }
 
+    void i18nCatalogParityAndSecurityGuards() {
+        // 1. EN / DA catalog key parity (embedded resources).
+        QFile enFile(QStringLiteral(":/i18n/en.json"));
+        QFile daFile(QStringLiteral(":/i18n/da.json"));
+        QVERIFY(enFile.open(QIODevice::ReadOnly));
+        QVERIFY(daFile.open(QIODevice::ReadOnly));
+        const QJsonObject enObj = QJsonDocument::fromJson(enFile.readAll()).object();
+        const QJsonObject daObj = QJsonDocument::fromJson(daFile.readAll()).object();
+        QVERIFY(!enObj.isEmpty());
+        QStringList missingInDa;
+        for (auto it = enObj.begin(); it != enObj.end(); ++it) {
+            if (!daObj.contains(it.key()))
+                missingInDa << it.key();
+        }
+        QVERIFY2(missingInDa.isEmpty(), qPrintable(QStringLiteral("Missing DA keys: ") + missingInDa.join(", ")));
+        QStringList extraInDa;
+        for (auto it = daObj.begin(); it != daObj.end(); ++it) {
+            if (!enObj.contains(it.key()))
+                extraInDa << it.key();
+        }
+        QVERIFY2(extraInDa.isEmpty(), qPrintable(QStringLiteral("Extra DA keys: ") + extraInDa.join(", ")));
+
+        // 2. NetGuard redirect API allowlist rejects loopback/IP/other hosts.
+        QVERIFY(NetGuard::isAllowedApiUrl(QUrl("https://itunes.apple.com/search"), {"itunes.apple.com"}));
+        QVERIFY(!NetGuard::isAllowedApiUrl(QUrl("http://itunes.apple.com/search"), {"itunes.apple.com"}));
+        QVERIFY(!NetGuard::isAllowedApiUrl(QUrl("https://127.0.0.1/search"), {"itunes.apple.com", "127.0.0.1"}));
+        QVERIFY(!NetGuard::isAllowedApiUrl(QUrl("https://evil.example/search"), {"itunes.apple.com"}));
+        QVERIFY(!NetGuard::isAllowedApiUrl(QUrl("https://itunes.apple.com:8443/search"), {"itunes.apple.com"}));
+
+        // 3. Sidecar lyrics and library scanner reject symlinks pointing outside.
+        QTemporaryDir rootDir;
+        QTemporaryDir outsideDir;
+        QVERIFY(rootDir.isValid() && outsideDir.isValid());
+        const QString secretPath = outsideDir.filePath("secret.txt");
+        {
+            QFile secret(secretPath);
+            QVERIFY(secret.open(QIODevice::WriteOnly));
+            secret.write("[00:01.00]TOP SECRET\n");
+        }
+        const QString audioPath = rootDir.filePath("song.wav");
+        QVERIFY(writeSineWav(audioPath, 440.0, 0.25));
+        QVERIFY(QFile::link(secretPath, rootDir.filePath("song.lrc")));
+        const LoadedLyrics lyr = LyricsParser::loadForAudioFile(audioPath, rootDir.filePath("lyrics_cache"));
+        QVERIFY(lyr.lines.isEmpty());
+
+        const QString externalWav = outsideDir.filePath("outside.wav");
+        QVERIFY(writeSineWav(externalWav, 440.0, 0.25));
+        QVERIFY(QFile::link(externalWav, rootDir.filePath("linked.wav")));
+        ArtworkCache cache(rootDir.filePath("art_cache"));
+        const ScanOutcome scan = LibraryScanner::scanFolder(rootDir.path(), cache);
+        QVERIFY(scan.ok);
+        QCOMPARE(scan.tracks.size(), 1);
+        QCOMPARE(QFileInfo(scan.tracks[0].path).fileName(), QStringLiteral("song.wav"));
+
+        // 4. createPlaylist returns 0 on duplicate name instead of leaking previous selection.
+        QTemporaryDir dataDir;
+        Backend backend(dataDir.path(), true, false, new FakeFilePicker({}));
+        const qint64 pl1 = backend.createPlaylist("Mix");
+        QVERIFY(pl1 > 0);
+        const qint64 dup = backend.createPlaylist("Mix");
+        QCOMPARE(dup, 0);
+    }
+
 };
 
 QTEST_MAIN(OmelodyTests)

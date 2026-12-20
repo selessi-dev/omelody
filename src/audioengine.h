@@ -95,14 +95,15 @@ public:
                                    std::array<float, AudioAnalysisFrame::kSpectrumBands> &outBands);
 
     // Called from GStreamer pad probe / bus sync handler / about-to-finish (internal).
+    quint64 playbackGeneration() const { return m_playbackGeneration.load(std::memory_order_acquire); }
     void ingestPcm(const void *data, size_t size, int formatCode, int channels, int sampleRate);
     void handleAboutToFinish();
-    void onBusEos();
-    void onBusError(const QString &message);
-    void onBusBuffering(int percent);
-    void onBusDurationChanged();
-    void onBusAsyncDone();
-    void onBusStreamStart();
+    void onBusEos(quint64 generation);
+    void onBusError(quint64 generation, const QString &message);
+    void onBusBuffering(quint64 generation, int percent);
+    void onBusDurationChanged(quint64 generation);
+    void onBusAsyncDone(quint64 generation);
+    void onBusStreamStart(quint64 generation);
     void onDevicesChanged();
 
 Q_SIGNALS:
@@ -151,6 +152,7 @@ private:
     QTimer m_positionTimer;
 
     // Gapless & crossfade state
+    std::atomic<quint64> m_playbackGeneration{0};
     std::atomic<bool> m_gapless{true};
     std::atomic<bool> m_gaplessQueued{false};
     QMutex m_nextUriMutex;

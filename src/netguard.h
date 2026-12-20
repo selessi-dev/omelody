@@ -6,7 +6,10 @@
 #include <QNetworkRequest>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QUrl>
+
+#include <functional>
 
 namespace NetGuard {
 
@@ -45,13 +48,41 @@ inline bool isSafeArtworkUrl(const QUrl &url) {
     return false;
 }
 
+inline bool isAllowedApiUrl(const QUrl &url, const QStringList &allowedHosts) {
+    if (!url.isValid() || url.scheme().compare(QStringLiteral("https"), Qt::CaseInsensitive) != 0)
+        return false;
+    if (!url.userInfo().isEmpty())
+        return false;
+    const int port = url.port();
+    if (port != -1 && port != 443)
+        return false;
+    const QString host = url.host().trimmed().toLower();
+    if (host.isEmpty())
+        return false;
+    QHostAddress addr;
+    if (addr.setAddress(host))
+        return false;
+    return allowedHosts.contains(host);
+}
+
 inline QNetworkRequest prepareRequest(const QUrl &url, int timeoutMs = 9000) {
     QNetworkRequest req(url);
     req.setTransferTimeout(timeoutMs);
     req.setHeader(QNetworkRequest::UserAgentHeader, QString::fromLatin1(kUserAgent));
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::UserVerifiedRedirectPolicy);
     req.setMaximumRedirectsAllowed(kMaxRedirects);
     return req;
+}
+
+inline void enforceRedirectPolicy(QNetworkReply *reply, std::function<bool(const QUrl &)> isAllowed) {
+    if (!reply)
+        return;
+    QObject::connect(reply, &QNetworkReply::redirected, reply, [reply, isAllowed = std::move(isAllowed)](const QUrl &target) {
+        if (isAllowed && isAllowed(target))
+            emit reply->redirectAllowed();
+        else
+            reply->abort();
+    });
 }
 
 // Aborts the reply immediately if Content-Length or streamed bytes exceed maxBytes.

@@ -289,6 +289,9 @@ void LyricsFetcher::queryGetApi(const Track &track, bool isBatch) {
     QNetworkRequest req = NetGuard::prepareRequest(url, 9000);
 
     QNetworkReply *reply = network().get(req);
+    NetGuard::enforceRedirectPolicy(reply, [](const QUrl &u) {
+        return NetGuard::isAllowedApiUrl(u, {QStringLiteral("lrclib.net")});
+    });
     NetGuard::enforceResponseSizeCap(reply, NetGuard::kMaxJsonResponseBytes);
     if (isBatch)
         m_batchReplies.insert(reply);
@@ -364,6 +367,9 @@ void LyricsFetcher::querySearchApi(const Track &track, bool isBatch) {
     QNetworkRequest req = NetGuard::prepareRequest(url, 9000);
 
     QNetworkReply *reply = network().get(req);
+    NetGuard::enforceRedirectPolicy(reply, [](const QUrl &u) {
+        return NetGuard::isAllowedApiUrl(u, {QStringLiteral("lrclib.net")});
+    });
     NetGuard::enforceResponseSizeCap(reply, NetGuard::kMaxJsonResponseBytes);
     if (isBatch)
         m_batchReplies.insert(reply);

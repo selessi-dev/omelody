@@ -284,13 +284,19 @@ ApplicationWindow {
         }
     }
 
+    // Centralized modal guard so shortcuts cannot leak behind any open dialog/popup.
+    readonly property bool anyModalOpen: win.onboardingOpen
+                                         || groupingDialog.opened || albumSuggestionsDialog.opened
+                                         || hideTrackDialog.opened || hiddenTracksDialog.opened
+                                         || duplicateReviewDialog.opened || libraryManagementDialog.opened
+                                         || newPlaylistDialog.opened || renamePlaylistDialog.opened
+                                         || youtubeImportDialog.opened || youtubeFailuresDialog.opened
+                                         || playlistPickerPopup.opened || eqPopup.opened
+                                         || trackInfoDialog.opened || helpPopup.opened
+
     // Single-key shortcuts are disabled while typing in search, theme hex input, or dialogs.
     readonly property bool typing: searchField.activeFocus || win.settingsHexFocused || win.vizHexFocused
-                                   || win.onboardingOpen
-                                   || newPlaylistDialog.opened || renamePlaylistDialog.opened || youtubeImportDialog.opened || youtubeFailuresDialog.opened
-                                   || albumSuggestionsDialog.opened
-                                   || hideTrackDialog.opened || hiddenTracksDialog.opened || duplicateReviewDialog.opened || libraryManagementDialog.opened
-                                   || playlistPickerPopup.opened || eqPopup.opened || trackInfoDialog.opened
+                                   || win.anyModalOpen
 
     readonly property int effectivePage: {
         if (backend.totalTrackCount === 0 && backend.hiddenTrackCount === 0 && !backend.scanning)
@@ -348,37 +354,37 @@ ApplicationWindow {
     // Keyboard shortcuts
     Shortcut {
         sequence: "Space"
-        enabled: !groupingDialog.opened && !win.typing
+        enabled: !win.typing
                  && (!win.activeFocusItem || (win.activeFocusItem.objectName !== "playerFavoriteButton"
                                                && win.activeFocusItem.objectName !== "nowPlayingFavoriteButton"))
         onActivated: backend.togglePlayback()
     }
-    Shortcut { sequence: "Left"; enabled: !groupingDialog.opened && !win.typing; onActivated: backend.seekRelative(-5) }
-    Shortcut { sequence: "Right"; enabled: !groupingDialog.opened && !win.typing; onActivated: backend.seekRelative(5) }
-    Shortcut { sequence: "Ctrl+Left"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened && !duplicateReviewDialog.opened && !libraryManagementDialog.opened; onActivated: backend.previousTrack() }
-    Shortcut { sequence: "Ctrl+Right"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened && !duplicateReviewDialog.opened && !libraryManagementDialog.opened; onActivated: backend.nextTrack() }
-    Shortcut { sequence: "Ctrl+M"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened && !duplicateReviewDialog.opened && !libraryManagementDialog.opened; onActivated: backend.toggleMute() }
-    Shortcut { sequence: "Ctrl+,"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened && !duplicateReviewDialog.opened && !libraryManagementDialog.opened; onActivated: { if (!win.miniPlayer) win.toggleSettings() } }
-    Shortcut { sequence: "S"; enabled: !groupingDialog.opened && !win.typing && !win.miniPlayer && !win.settingsOpen; onActivated: win.toggleStats() }
-    Shortcut { sequence: "Ctrl+F"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened && !duplicateReviewDialog.opened && !libraryManagementDialog.opened; onActivated: { win.fullscreenVisualizer = false; win.visualizerOpen = false; win.lyricsOpen = false; win.settingsOpen = false; searchField.forceActiveFocus(); searchField.selectAll() } }
-    Shortcut { sequence: "1"; enabled: !groupingDialog.opened && !win.typing && !win.settingsOpen; onActivated: win.selectView(0) }
-    Shortcut { sequence: "2"; enabled: !groupingDialog.opened && !win.typing && !win.settingsOpen; onActivated: win.selectView(1) }
-    Shortcut { sequence: "3"; enabled: !groupingDialog.opened && !win.typing && !win.settingsOpen; onActivated: win.selectView(2) }
-    Shortcut { sequence: "4"; enabled: !groupingDialog.opened && !win.typing && !win.settingsOpen; onActivated: win.selectView(3) }
-    Shortcut { sequence: "5"; enabled: !groupingDialog.opened && !win.typing && !win.settingsOpen; onActivated: win.selectView(4) }
-    Shortcut { sequence: "V"; enabled: !groupingDialog.opened && !win.typing && !win.miniPlayer && !win.settingsOpen; onActivated: win.toggleVisualizer() }
-    Shortcut { sequence: "C"; enabled: !groupingDialog.opened && !win.typing && !win.miniPlayer && win.visualizerOpen && !win.fullscreenVisualizer; onActivated: win.visualizerCustomizeOpen = !win.visualizerCustomizeOpen }
-    Shortcut { sequence: "["; enabled: !groupingDialog.opened && !win.typing && !win.miniPlayer && (win.visualizerOpen || win.fullscreenVisualizer); onActivated: backend.setVisualizerMode((backend.visualizerMode + 10) % 11) }
-    Shortcut { sequence: "]"; enabled: !groupingDialog.opened && !win.typing && !win.miniPlayer && (win.visualizerOpen || win.fullscreenVisualizer); onActivated: backend.setVisualizerMode((backend.visualizerMode + 1) % 11) }
-    Shortcut { sequence: "U"; enabled: !groupingDialog.opened && !win.typing && !win.miniPlayer; onActivated: win.toggleQueue() }
-    Shortcut { sequence: "L"; enabled: !groupingDialog.opened && !win.typing && !win.miniPlayer; onActivated: win.toggleLyrics() }
-    Shortcut { sequence: "N"; enabled: !groupingDialog.opened && !win.typing && !win.miniPlayer; onActivated: win.toggleNowPlaying() }
-    Shortcut { sequence: "M"; enabled: !groupingDialog.opened && !win.typing; onActivated: win.toggleMiniPlayer() }
-    Shortcut { sequence: "E"; enabled: !groupingDialog.opened && !win.typing; onActivated: eqPopup.opened ? eqPopup.close() : eqPopup.open() }
-    Shortcut { sequence: "I"; enabled: !groupingDialog.opened && !win.typing && backend.hasCurrentTrack; onActivated: trackInfoDialog.openForTrack(backend.currentTrackId) }
+    Shortcut { sequence: "Left"; enabled: !win.typing; onActivated: backend.seekRelative(-5) }
+    Shortcut { sequence: "Right"; enabled: !win.typing; onActivated: backend.seekRelative(5) }
+    Shortcut { sequence: "Ctrl+Left"; enabled: !win.anyModalOpen && !searchField.activeFocus && !win.settingsHexFocused && !win.vizHexFocused; onActivated: backend.previousTrack() }
+    Shortcut { sequence: "Ctrl+Right"; enabled: !win.anyModalOpen && !searchField.activeFocus && !win.settingsHexFocused && !win.vizHexFocused; onActivated: backend.nextTrack() }
+    Shortcut { sequence: "Ctrl+M"; enabled: !win.anyModalOpen; onActivated: backend.toggleMute() }
+    Shortcut { sequence: "Ctrl+,"; enabled: !win.anyModalOpen; onActivated: { if (!win.miniPlayer) win.toggleSettings() } }
+    Shortcut { sequence: "S"; enabled: !win.typing && !win.miniPlayer && !win.settingsOpen; onActivated: win.toggleStats() }
+    Shortcut { sequence: "Ctrl+F"; enabled: !win.anyModalOpen; onActivated: { win.fullscreenVisualizer = false; win.visualizerOpen = false; win.lyricsOpen = false; win.settingsOpen = false; searchField.forceActiveFocus(); searchField.selectAll() } }
+    Shortcut { sequence: "1"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(0) }
+    Shortcut { sequence: "2"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(1) }
+    Shortcut { sequence: "3"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(2) }
+    Shortcut { sequence: "4"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(3) }
+    Shortcut { sequence: "5"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(4) }
+    Shortcut { sequence: "V"; enabled: !win.typing && !win.miniPlayer && !win.settingsOpen; onActivated: win.toggleVisualizer() }
+    Shortcut { sequence: "C"; enabled: !win.typing && !win.miniPlayer && win.visualizerOpen && !win.fullscreenVisualizer; onActivated: win.visualizerCustomizeOpen = !win.visualizerCustomizeOpen }
+    Shortcut { sequence: "["; enabled: !win.typing && !win.miniPlayer && (win.visualizerOpen || win.fullscreenVisualizer); onActivated: backend.setVisualizerMode((backend.visualizerMode + 10) % 11) }
+    Shortcut { sequence: "]"; enabled: !win.typing && !win.miniPlayer && (win.visualizerOpen || win.fullscreenVisualizer); onActivated: backend.setVisualizerMode((backend.visualizerMode + 1) % 11) }
+    Shortcut { sequence: "U"; enabled: !win.typing && !win.miniPlayer; onActivated: win.toggleQueue() }
+    Shortcut { sequence: "L"; enabled: !win.typing && !win.miniPlayer; onActivated: win.toggleLyrics() }
+    Shortcut { sequence: "N"; enabled: !win.typing && !win.miniPlayer; onActivated: win.toggleNowPlaying() }
+    Shortcut { sequence: "M"; enabled: !win.typing; onActivated: win.toggleMiniPlayer() }
+    Shortcut { sequence: "E"; enabled: !win.typing; onActivated: eqPopup.opened ? eqPopup.close() : eqPopup.open() }
+    Shortcut { sequence: "I"; enabled: !win.typing && backend.hasCurrentTrack; onActivated: trackInfoDialog.openForTrack(backend.currentTrackId) }
     Shortcut {
         sequence: "F"
-        enabled: !groupingDialog.opened && !win.typing && !win.miniPlayer && !win.settingsOpen
+        enabled: !win.typing && !win.miniPlayer && !win.settingsOpen
         onActivated: {
             if (win.fullscreenVisualizer) {
                 win.fullscreenVisualizer = false
@@ -391,8 +397,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Escape"
-        enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened && !duplicateReviewDialog.opened && !libraryManagementDialog.opened && !helpPopup.opened && !newPlaylistDialog.opened && !renamePlaylistDialog.opened && !youtubeImportDialog.opened && !youtubeFailuresDialog.opened
-                 && !playlistPickerPopup.opened && !eqPopup.opened && !trackInfoDialog.opened
+        enabled: !win.anyModalOpen || win.onboardingOpen
         onActivated: {
             if (win.onboardingOpen) {
                 backend.completeOnboarding()
@@ -423,8 +428,8 @@ ApplicationWindow {
             }
         }
     }
-    Shortcut { sequence: "?"; enabled: !groupingDialog.opened && !win.typing; onActivated: helpPopup.opened ? helpPopup.close() : helpPopup.open() }
-    Shortcut { sequence: "Q"; enabled: !groupingDialog.opened && !win.typing; onActivated: Qt.quit() }
+    Shortcut { sequence: "?"; enabled: !win.typing || helpPopup.opened; onActivated: helpPopup.opened ? helpPopup.close() : helpPopup.open() }
+    Shortcut { sequence: "Q"; enabled: !win.typing; onActivated: Qt.quit() }
 
     Item {
         anchors.fill: parent
@@ -5857,9 +5862,9 @@ ApplicationWindow {
         }
         onAccepted: {
             if (playlistNameField.text.trim() !== "") {
-                backend.createPlaylist(playlistNameField.text)
-                if (win.pendingPlaylistTrackIds && win.pendingPlaylistTrackIds.length > 0 && backend.selectedPlaylistId > 0) {
-                    backend.addTracksToPlaylist(backend.selectedPlaylistId, win.pendingPlaylistTrackIds)
+                const createdId = backend.createPlaylist(playlistNameField.text)
+                if (createdId > 0 && win.pendingPlaylistTrackIds && win.pendingPlaylistTrackIds.length > 0) {
+                    backend.addTracksToPlaylist(createdId, win.pendingPlaylistTrackIds)
                     win.pendingPlaylistTrackIds = []
                 }
             }
@@ -6823,6 +6828,12 @@ ApplicationWindow {
         maximumHeight: 158
         visible: false
         color: win.appBackground
+        onClosing: function(close) {
+            if (win.miniPlayer) {
+                close.accepted = false
+                win.exitMiniPlayer()
+            }
+        }
 
         Material.theme: win.appLight ? Material.Light : Material.Dark
         Material.accent: win.appAccent
