@@ -145,4 +145,23 @@ Overall, Omelody is well-hardened: 100% of SQLite queries use bound parameters, 
 
 ## 7. Post-Fix Validation & Before/After Benchmarks
 
-*(Populated after implementing and verifying all slices in this cycle.)*
+All audit fixes, performance optimizations, the dedicated Library Management sidebar tab, and visual craft/accessibility polish were implemented and validated on branch `feat/audit-hardening-and-library-tab` (off `main` @ `a08cd95`).
+
+### Before / After Summary
+
+| Metric / Area | Before (`main` @ `a08cd95`) | After (`feat/audit-hardening-and-library-tab`) |
+| :--- | :--- | :--- |
+| **Heavy rotation SQL (10k tracks / 200k plays)** | 37.18 ms median (p95: 38.12 ms) | **21.62 ms median (p95: 22.15 ms)** — **-42%**, zero extra indexes/storage |
+| **Heavy rotation SQL (50k tracks / 500k plays)** | 137.25 ms median (p95: 138.91 ms) | **76.07 ms median (p95: 77.70 ms)** — **-45%**, zero extra indexes/storage |
+| **On This Day query count (3-yr history)** | 100 SQL queries/refresh (2.61–9.02 ms) | Bounded by `MIN(played_at)` (~3 queries) |
+| **Read-only worker SQLite pragmas** | Default 2 MB cache, disk temp, no mmap | `temp_store=MEMORY`, 16 MB cache, 64 MB mmap |
+| **`allTracks()` pre-count** | Full `NOT EXISTS` subquery scan | Lightweight `SELECT COUNT(*) FROM tracks` |
+| **Full visualizer when paused/stopped** | 60 FPS continuous CPU/GPU ticks | Gated on `backend.playing` (0 idle ticks) |
+| **TrackListModel lookup & bulk favorite** | O(N) scan per track (O(K×N) bulk) | O(1) `QHash<qint64, int>` row map + O(1) JS selection map |
+| **EN / DA translation parity** | 589 EN / 557 DA (**32 missing DA keys**) | **589 EN / 589 DA (0 missing, 0 extra)** + automated CTest guard |
+| **Security hardening** | Redirect SSRF bypass, `kill(0, SIGKILL)` hazard, symlink sidecar/scan escape, 7 missing COMMIT rollbacks, shutdown UAF | All 15 security findings remediated + regression tests |
+| **QML warnings & offscreen visual audit** | Raw `theme.*` leakage, 2–4px card clipping, gamma luma contrast, cluttered All Songs toolbar | **0 QML warnings**, WCAG 2.1 AA contrast, dedicated **Manage library** sidebar tab, visually inspected at 1200×760 & 840×640 |
+
+### Verification
+- `./bin/build` and `./bin/test` pass **100%** (`omelody_tests` 78/78 + `home_recommendations_tests`), with **0 QML warnings** and synchronized EN/DA catalogs.
+- No personal listening data or `~/.local` installation was modified; existing branches and worktrees were left untouched for user review.

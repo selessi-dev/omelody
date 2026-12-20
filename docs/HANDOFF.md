@@ -4,7 +4,27 @@ This is a stopping-point guide for the next contributor or agent, not a request
 to begin a particular feature without the user's input. Start with the
 [product vision](VISION.md) and [prioritized roadmap](../ROADMAP.md).
 
-## Active work: Library Management complete (merged on `main`)
+## Active work: Audit hardening, Library Management sidebar tab & visual polish (`feat/audit-hardening-and-library-tab`)
+
+A comprehensive audit and hardening cycle has been completed on dedicated feature branch `feat/audit-hardening-and-library-tab` off `main` (`a08cd95`), committed in clean, validated slices ready for user review (not merged to `main` or pushed, and not installed to `~/.local`):
+
+- **Comprehensive Audit Report & Docs Reconciliation (`docs/AUDIT_REPORT.md`)**:
+  - Audited Security, Bugs/Concurrency/i18n, Performance (with measured 10k/50k SQLite baselines), Git/Packaging/CI, Maintainability, and Styling/Accessibility.
+  - Reconciled `docs/DESKTOP_WORK_PLAN.md`, `docs/LIBRARY_EXCLUSIONS.md`, `docs/ALBUM_GROUPING.md`, `README.md`, and `docs/HANDOFF.md` against shipped `main` (SQLite schema 17).
+- **Security, Concurrency, Modal Shortcuts & DA i18n Hardening**:
+  - Switched `NetGuard::prepareRequest()` to `UserVerifiedRedirectPolicy` + `NetGuard::enforceRedirectPolicy()` across `ArtworkFetcher`, `MetadataMatcher`, and `LyricsFetcher`.
+  - Fixed `Backend::~Backend()` `pid > 0` guard before `::kill(-pid, SIGKILL)`, tracked async `QFutureWatcher`s in `ArtworkFetcher`/`MetadataMatcher`/`Backend` destructors, hardened sidecar/scanner/M3U symlink & canonical containment, added `ROLLBACK` on failed `COMMIT` in 7 `Database` methods, and closed `m_db` on `open()` failure.
+  - Added `m_playbackGeneration` guard for queued GStreamer bus messages, fixed `removeSource()` / paused `removeQueueItem()` / `clearQueue()` / `miniWindow.onClosing` / `Mpris::Raise()` / `Mpris::OpenUri()` / iterative missing-file skipping / `createPlaylist()` return ID / centralized `anyModalOpen` modal shortcut guard.
+  - Synchronized all 32 missing Danish YouTube import strings in `src/i18n/da.json` (589/589 parity) and added automated i18n parity & security regression tests.
+- **Measured Performance Optimizations**:
+  - Pre-aggregated `play_history` in heavy rotation (**-42% to -45%** latency at 10k/50k tracks with zero extra indexes), bounded `onThisDayIds()` by `MIN(played_at)`, applied perf pragmas in `Database::openReadOnly()`, removed `NOT EXISTS` from `allTracks()` pre-count, gated full `VisualizerView` on `backend.playing`, added O(1) `m_rowById` lookup in `TrackListModel` and O(1) JS selection map + `cacheBuffer: 640` in `TrackListView`/grids.
+- **Dedicated Library Management Sidebar Tab (`src/LibraryManagementView.qml`)**:
+  - Removed the 3 Library Management pills from the All Songs toolbar and moved **Split albums**, **Duplicate review** (with opt-in SHA-256 verification and Desktop Trash safety), and **Hidden tracks** into a dedicated sidebar tab (`currentView = 6`, shortcut `6`, expanded + collapsed 64px icon-rail support, `home` and `library-manage` icons).
+- **Styling, Visual Craft & Accessibility Polish**:
+  - Fixed WCAG 2.1 linearized relative luminance for `appAccentForeground` and AA-verified `mutedColor` across all themes (`desktop`, `dark`, `amoled`, `light`, custom accents).
+  - Added keyboard focus rings to `SleekButton`, `SleekIconButton`, `SleekSlider`, and `EqualizerPanel`; fixed 2–4px card height clipping across dialogs; fixed semantic red error colors and reduced-motion compliance; visually verified offscreen renders at 1200×760 and 840×640 with zero QML warnings.
+
+## Previously completed on `main` (`a08cd95`, schema 17)
 
 All planned slices of **Library Management & Safe Track Removal** are
 implemented, tested, merged on `main`, and pushed to `origin/main`:
@@ -30,7 +50,7 @@ implemented, tested, merged on `main`, and pushed to `origin/main`:
   - Dedicated `LibraryManagementDialog.qml` hub bringing together Split albums,
     Duplicate review, and Hidden tracks without crowding normal listening, plus
     multi-track hide from `TrackContextMenu.qml`.
-- **Optional reversible Desktop Trash with partial-failure handling**:
+- **Optional reversible Desktop Trash with partial-failure handling (`a08cd95`)**:
   - Opt-in `Also move the audio file to Trash` checkbox (always unchecked by
     default) in `HideTrackDialog.qml` and `DuplicateReviewDialog.qml`.
   - Uses `QFile::moveToTrash` (never permanent deletion), refuses symlinks,
@@ -67,8 +87,7 @@ backward-compatible migrations remain important.
 
 ## Current state
 
-- `main` (schema 16) includes the user-approved desktop feedback fixes and the
-  first reviewable album-grouping slice:
+- `main` (schema 17, `a08cd95`) includes the desktop feedback fixes, album-grouping corrections (schema 16), playback favorites & context actions (`83cc7a6`), and Library Management (schema 17 `library_exclusions`, grouped duplicate review with opt-in SHA-256 verification, and optional reversible Desktop Trash):
   - Desktop feedback fixes: Home refresh stability, faster discrete mouse-wheel
     scrolling, themed overflow scrollbars on track lists and album/artist grids,
     preserved track-list position during refreshes, YouTube playlist import
@@ -108,19 +127,10 @@ backward-compatible migrations remain important.
 The current user-feedback priorities and planned slices are tracked in
 [desktop work plan](DESKTOP_WORK_PLAN.md).
 
-1. Finish the approved library-only hiding slice described above before
-   proposing the next Library Management slice. Playback favorites and context
-   actions have already been merged and installed.
-2. Use the repository audit findings as a release backlog: review public
-   screenshots for privacy and artwork/lyrics rights, verify provenance and
-   required notices for visualizer ports/icons, and replace the PKGBUILD's
-   `SKIP` checksum with a verified checksum when preparing a release. Do not
-   remove site assets or `docs/CNAME` without user approval.
-3. Profile the actual UX before optimizing.
-   [Performance notes](discover/PERFORMANCE.md) records synthetic measurements
-   and caveats; heavy rotation with long histories and large-library album
-   search remain watchpoints. Full startup, cold-cache, and accessibility
-   measurements remain outstanding.
+1. Review and test `feat/audit-hardening-and-library-tab` (audit report, security/bug/perf/i18n fixes, dedicated Library Management sidebar tab, and visual polish); merge to `main` and install to `~/.local` once approved (confirming no active import via `pgrep -af "/omelody$"`).
+2. With user approval, prune the stale `omelody-youtube-playlist-import` worktree metadata and clean up already-merged local/remote feature branches (`feat/library-*`, `feat/playback-favorites-context`, `feat/youtube-playlist-import`). Keep `archive/tauri-prototype` and `feat/session-snapshot-foundation`.
+3. Prepare the next release (`v1.1.0`): reconcile `packaging/omarchy-readiness` into `packaging/PKGBUILD` and `.github/workflows/test.yml` (keeping `yt-dlp`/`ffmpeg` in `optdepends`), replace the PKGBUILD's `SKIP` checksum with a verified release checksum, review public screenshots for privacy/artwork rights, and verify visualizer/icon provenance. Do not remove site assets or `docs/CNAME` without user approval.
+4. Continue profiling real-library UX (cold startup, 100k-track search, and long histories) per [Performance notes](discover/PERFORMANCE.md) before adding heavier indexes or async startup complexity.
 
 ## Build, tests and Git
 
