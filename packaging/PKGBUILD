@@ -43,8 +43,7 @@ checkdepends=(
   'noto-fonts'
 )
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-# Replace 'SKIP' with the verified v1.1.0 release tarball SHA-256 before submitting to omarchy-pkgs.
-sha256sums=('SKIP')
+sha256sums=('fea8437babc48f259b18ce4d3a43a66e74b6add19a5a8027f2d0d57cb14a7494')
 
 build() {
   cd "$srcdir/$pkgname-$pkgver"
