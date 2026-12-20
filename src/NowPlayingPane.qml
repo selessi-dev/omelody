@@ -15,11 +15,11 @@ Rectangle {
     property color appAccentForeground: theme.accentForeground
     property color appForeground: theme.foreground
     property color mutedColor: theme.colors.muted
+    property bool appLight: theme.light
     property bool compactLayout: false
     property int activeTab: 0 // 0 = Up next, 1 = Lyrics
 
     signal closeRequested()
-    signal openLyricsRequested()
     signal openEqRequested()
     signal openInfoRequested(real trackId)
     signal openArtistRequested(string artist)
@@ -30,6 +30,12 @@ Rectangle {
 
     color: root.appBackground
     clip: true
+
+    // Swallow background clicks so they never pass through to the library underneath
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.AllButtons
+    }
 
     // Subtle artwork-tinted ambient backdrop
     Rectangle {
@@ -57,6 +63,42 @@ Rectangle {
         const mins = Math.floor(total / 60)
         const secs = total % 60
         return mins + ":" + (secs < 10 ? "0" + secs : "" + secs)
+    }
+
+    function centerActiveLyricLine(animated) {
+        if (root.activeTab !== 1 || !sheetLyricsList.visible)
+            return
+        const idx = backend.lyricsModel.activeIndex
+        if (idx < 0 || idx >= sheetLyricsList.count)
+            return
+        const item = sheetLyricsList.itemAtIndex(idx)
+        if (item) {
+            const desiredY = item.y + item.height * 0.5 - sheetLyricsList.height * 0.38
+            if (animated && !backend.reducedMotion)
+                sheetLyricsScroll.scrollTo(desiredY, 380)
+            else
+                sheetLyricsScroll.scrollTo(desiredY, 0)
+        } else {
+            sheetLyricsScroll.cancel()
+            sheetLyricsList.positionViewAtIndex(idx, ListView.Center)
+        }
+    }
+
+    onActiveTabChanged: {
+        if (activeTab === 1)
+            Qt.callLater(() => root.centerActiveLyricLine(false))
+    }
+
+    Connections {
+        target: backend.lyricsModel
+        function onActiveIndexChanged() {
+            if (root.visible && root.activeTab === 1)
+                root.centerActiveLyricLine(true)
+        }
+        function onChanged() {
+            if (root.visible && root.activeTab === 1)
+                Qt.callLater(() => root.centerActiveLyricLine(false))
+        }
     }
 
     ColumnLayout {
@@ -96,20 +138,6 @@ Rectangle {
             }
 
             Item { Layout.fillWidth: true }
-
-            SleekButton {
-                text: qsTr("Lyrics")
-                iconName: "lyrics"
-                variant: "subtle"
-                focusPolicy: Qt.TabFocus
-                activeFocusOnTab: true
-                accentColor: root.appAccent
-                accentForeground: root.appAccentForeground
-                foregroundColor: root.appForeground
-                mutedColor: root.mutedColor
-                reducedMotion: backend.reducedMotion
-                onClicked: root.openLyricsRequested()
-            }
 
             SleekButton {
                 text: qsTr("Equalizer")
@@ -400,6 +428,44 @@ Rectangle {
                             reducedMotion: backend.reducedMotion
                             onClicked: backend.clearQueue()
                         }
+
+                        Rectangle {
+                            visible: root.activeTab === 1 && backend.lyricsModel.hasLyrics
+                            implicitWidth: sheetSyncLbl.implicitWidth + 14
+                            implicitHeight: 22
+                            radius: 11
+                            color: backend.lyricsModel.synced
+                                   ? Qt.alpha(root.appAccent, 0.16)
+                                   : Qt.alpha(root.appForeground, 0.08)
+                            border.width: 1
+                            border.color: backend.lyricsModel.synced
+                                          ? Qt.alpha(root.appAccent, 0.38)
+                                          : Qt.alpha(root.appForeground, 0.12)
+                            Label {
+                                id: sheetSyncLbl
+                                anchors.centerIn: parent
+                                text: backend.lyricsModel.synced ? qsTr("Synced") : qsTr("Plain")
+                                font.pixelSize: 10
+                                font.bold: true
+                                color: backend.lyricsModel.synced ? root.appAccent : root.mutedColor
+                            }
+                        }
+
+                        SleekIconButton {
+                            visible: root.activeTab === 1 && backend.hasCurrentTrack
+                            enabled: !backend.fetchingLyrics
+                            Layout.preferredWidth: 28
+                            Layout.preferredHeight: 28
+                            focusPolicy: Qt.TabFocus
+                            iconName: "refresh"
+                            iconSize: 14
+                            tooltipText: qsTr("Fetch synced lyrics")
+                            accentColor: root.appAccent
+                            foregroundColor: root.appAccent
+                            mutedColor: root.mutedColor
+                            reducedMotion: backend.reducedMotion
+                            onClicked: backend.fetchLyricsForCurrentTrack()
+                        }
                     }
 
                     // Tab 0: Stylized Up Next Queue List
@@ -525,63 +591,140 @@ Rectangle {
                         }
                     }
 
-                    // Tab 1: Synced Lyrics preview
-                    ListView {
-                        id: sheetLyricsList
+                    // Tab 1: Full Karaoke Synced Lyrics stage (click any synced line to seek)
+                    Item {
+                        id: lyricsTabContainer
+                        objectName: "lyricsPane"
                         visible: root.activeTab === 1
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        clip: true
-                        spacing: 10
-                        model: backend.lyricsModel
-                        ScrollBar.vertical: LibraryScrollBar {
-                            flickable: sheetLyricsList
-                            accentColor: root.appAccent
-                            foregroundColor: root.appForeground
-                        }
-                        SmoothWheelScroll {
-                            flickable: sheetLyricsList
-                            reducedMotion: backend.reducedMotion
-                        }
 
-                        delegate: Item {
-                            id: lyricRow
-                            required property int index
-                            required property string text
-                            readonly property bool activeLine: backend.lyricsModel.synced && index === backend.lyricsModel.activeIndex
-                            width: sheetLyricsList.width - 12
-                            height: lyricLineLbl.implicitHeight
-                            Label {
-                                id: lyricLineLbl
-                                width: parent.width
-                                text: lyricRow.text
-                                wrapMode: Text.WordWrap
-                                font.pixelSize: lyricRow.activeLine ? 16 : 13
-                                font.bold: lyricRow.activeLine
-                                color: lyricRow.activeLine ? root.appAccent : Qt.alpha(root.appForeground, 0.72)
+                        ListView {
+                            id: sheetLyricsList
+                            anchors.fill: parent
+                            clip: true
+                            spacing: 6
+                            topMargin: 24
+                            bottomMargin: 64
+                            visible: backend.lyricsModel.hasLyrics
+                            model: backend.lyricsModel
+                            ScrollBar.vertical: LibraryScrollBar {
+                                flickable: sheetLyricsList
+                                accentColor: root.appAccent
+                                foregroundColor: root.appForeground
+                            }
+                            SmoothWheelScroll {
+                                id: sheetLyricsScroll
+                                flickable: sheetLyricsList
+                                stepSize: 210
+                                duration: 170
+                                reducedMotion: backend.reducedMotion
+                            }
+
+                            delegate: Item {
+                                id: lyricRow
+                                required property int index
+                                required property double timeSeconds
+                                required property string text
+                                required property bool active
+
+                                readonly property bool synced: backend.lyricsModel.synced
+                                readonly property bool isPast: synced && backend.lyricsModel.activeIndex >= 0
+                                                               && index < backend.lyricsModel.activeIndex
+                                readonly property bool interactive: timeSeconds >= 0
+
+                                width: sheetLyricsList.width - 12
+                                height: lyricLineLbl.implicitHeight + 16
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 10
+                                    color: lyricHover.hovered && lyricRow.interactive
+                                           ? Qt.alpha(root.appForeground, root.appLight ? 0.06 : 0.08)
+                                           : "transparent"
+                                    Behavior on color { ColorAnimation { duration: backend.reducedMotion ? 0 : 140 } }
+                                }
+
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: 2
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 3
+                                    height: lyricRow.active ? Math.max(18, lyricLineLbl.implicitHeight - 4) : 0
+                                    opacity: lyricRow.active ? 1.0 : 0.0
+                                    radius: 1.5
+                                    color: root.appAccent
+                                    Behavior on height { NumberAnimation { duration: backend.reducedMotion ? 0 : 200; easing.type: Easing.OutCubic } }
+                                    Behavior on opacity { NumberAnimation { duration: backend.reducedMotion ? 0 : 180; easing.type: Easing.OutCubic } }
+                                }
+
+                                HoverHandler { id: lyricHover }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    enabled: lyricRow.interactive
+                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    onClicked: backend.seekPlayback(lyricRow.timeSeconds)
+                                }
+
+                                Label {
+                                    id: lyricLineLbl
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.leftMargin: 14
+                                    anchors.rightMargin: 12
+                                    text: lyricRow.text
+                                    wrapMode: Text.Wrap
+                                    lineHeight: 1.24
+                                    font.pixelSize: lyricRow.active ? 22 : 17
+                                    font.weight: lyricRow.active ? Font.Bold : Font.DemiBold
+                                    color: lyricRow.active ? root.appAccent : root.appForeground
+                                    opacity: {
+                                        if (!lyricRow.synced)
+                                            return 0.88
+                                        if (lyricRow.active)
+                                            return 1.0
+                                        if (lyricHover.hovered)
+                                            return 0.85
+                                        return lyricRow.isPast ? 0.30 : 0.55
+                                    }
+                                    Behavior on opacity { NumberAnimation { duration: backend.reducedMotion ? 0 : 220; easing.type: Easing.OutCubic } }
+                                }
                             }
                         }
 
                         ColumnLayout {
                             anchors.centerIn: parent
-                            visible: sheetLyricsList.count === 0
-                            spacing: 10
+                            visible: !backend.lyricsModel.hasLyrics
+                            spacing: 12
+                            width: Math.min(parent.width - 32, 320)
+
                             Label {
-                                Layout.alignment: Qt.AlignHCenter
-                                text: qsTr("No lyrics loaded for this track")
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignHCenter
+                                text: backend.fetchingLyrics
+                                      ? qsTr("Fetching synced lyrics…")
+                                      : qsTr("No lyrics loaded for this track")
                                 color: root.mutedColor
                                 font.pixelSize: 13
+                                wrapMode: Text.WordWrap
                             }
+
                             SleekButton {
+                                visible: backend.hasCurrentTrack && !backend.fetchingLyrics
                                 Layout.alignment: Qt.AlignHCenter
-                                text: qsTr("Open lyrics stage")
-                                variant: "subtle"
+                                text: qsTr("Fetch synced lyrics")
+                                iconName: "refresh"
+                                variant: "primary"
+                                focusPolicy: Qt.TabFocus
+                                activeFocusOnTab: true
                                 accentColor: root.appAccent
                                 accentForeground: root.appAccentForeground
                                 foregroundColor: root.appForeground
                                 mutedColor: root.mutedColor
                                 reducedMotion: backend.reducedMotion
-                                onClicked: root.openLyricsRequested()
+                                onClicked: backend.fetchLyricsForCurrentTrack()
                             }
                         }
                     }

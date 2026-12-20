@@ -5049,22 +5049,23 @@ private slots:
         QTest::keyClick(window, Qt::Key_U);
         QTRY_VERIFY(queuePane->isVisible());
 
-        // Toggle synced karaoke lyrics stage with L (closes queue & visualizer mutually exclusively).
-        auto *lyricsPane = item(window->contentItem(), "lyricsPane");
-        QVERIFY(lyricsPane);
+        // Toggle synced karaoke lyrics inside unified Now Playing sheet with L (closes queue & visualizer).
+        auto *nowPlayingPane = item(window->contentItem(), "nowPlayingPane");
+        QVERIFY(nowPlayingPane);
         QTest::keyClick(window, Qt::Key_V);
         QTRY_VERIFY(vizOverlay->isVisible());
         QTest::keyClick(window, Qt::Key_L);
-        QTRY_VERIFY(lyricsPane->isVisible());
+        QTRY_VERIFY(nowPlayingPane->isVisible());
+        QCOMPARE(window->property("nowPlayingTab").toInt(), 1);
+        QVERIFY(item(nowPlayingPane, "lyricsPane") && item(nowPlayingPane, "lyricsPane")->isVisible());
         QVERIFY(!vizOverlay->isVisible());
         QVERIFY(!queuePane->isVisible());
 
-        // Toggle Now Playing pane with N (closes lyrics mutually exclusively).
-        auto *nowPlayingPane = item(window->contentItem(), "nowPlayingPane");
-        QVERIFY(nowPlayingPane);
+        // Switch unified Now Playing sheet to Up Next tab with N, then close on second N.
         QTest::keyClick(window, Qt::Key_N);
         QTRY_VERIFY(nowPlayingPane->isVisible());
-        QVERIFY(!lyricsPane->isVisible());
+        QCOMPARE(window->property("nowPlayingTab").toInt(), 0);
+        QVERIFY(!item(nowPlayingPane, "lyricsPane")->isVisible());
         auto *paneFavorite = item(window->contentItem(), "nowPlayingFavoriteButton");
         QVERIFY(paneFavorite && paneFavorite->isEnabled());
         paneFavorite->forceActiveFocus();
@@ -5076,6 +5077,11 @@ private slots:
         QTRY_VERIFY(!paneFavorite->property("active").toBool());
         QCOMPARE(backend.currentQueueItemId(), queueItem);
         QCOMPARE(backend.queueModel()->rowCount(), queueSize);
+        // Verify Escape closes the unified Now Playing sheet, and N reopens + closes it cleanly.
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!nowPlayingPane->isVisible());
+        QTest::keyClick(window, Qt::Key_N);
+        QTRY_VERIFY(nowPlayingPane->isVisible());
         QTest::keyClick(window, Qt::Key_N);
         QTRY_VERIFY(!nowPlayingPane->isVisible());
 

@@ -142,8 +142,9 @@ ApplicationWindow {
     property int currentView: 5
     property int libraryManagementTab: 0
     property bool queueOpen: false
-    property bool lyricsOpen: false
     property bool nowPlayingOpen: false
+    property int nowPlayingTab: 0 // 0 = Up next, 1 = Lyrics
+    readonly property bool lyricsOpen: nowPlayingOpen && nowPlayingTab === 1
     property bool visualizerOpen: false
     property bool settingsOpen: false
     property bool statsOpen: false
@@ -197,7 +198,7 @@ ApplicationWindow {
     function openSidebarPlaylist(playlistId) {
         fullscreenVisualizer = false
         visualizerOpen = false
-        lyricsOpen = false
+        nowPlayingOpen = false
         settingsOpen = false
         if (backend.searchActive)
             backend.clearSearch()
@@ -208,7 +209,7 @@ ApplicationWindow {
     function goToAlbum(albumTitle, albumArtist) {
         fullscreenVisualizer = false
         visualizerOpen = false
-        lyricsOpen = false
+        nowPlayingOpen = false
         settingsOpen = false
         if (backend.searchActive)
             backend.clearSearch()
@@ -221,7 +222,7 @@ ApplicationWindow {
             return
         fullscreenVisualizer = false
         visualizerOpen = false
-        lyricsOpen = false
+        nowPlayingOpen = false
         settingsOpen = false
         if (backend.searchActive)
             backend.clearSearch()
@@ -231,7 +232,7 @@ ApplicationWindow {
     function goToArtist(artistName) {
         fullscreenVisualizer = false
         visualizerOpen = false
-        lyricsOpen = false
+        nowPlayingOpen = false
         settingsOpen = false
         if (backend.searchActive)
             backend.clearSearch()
@@ -275,7 +276,7 @@ ApplicationWindow {
             visualizerOpen = false
         } else {
             settingsOpen = false
-            lyricsOpen = false
+            nowPlayingOpen = false
             visualizerOpen = !visualizerOpen
         }
     }
@@ -297,28 +298,34 @@ ApplicationWindow {
     function toggleQueue() {
         queueOpen = !queueOpen
         if (queueOpen) {
-            lyricsOpen = false
             nowPlayingOpen = false
         }
     }
 
     function toggleLyrics() {
-        lyricsOpen = !lyricsOpen
-        if (lyricsOpen) {
-            visualizerOpen = false
-            fullscreenVisualizer = false
-            settingsOpen = false
-            queueOpen = false
+        if (nowPlayingOpen && nowPlayingTab === 1) {
             nowPlayingOpen = false
+            return
         }
+        visualizerOpen = false
+        fullscreenVisualizer = false
+        settingsOpen = false
+        queueOpen = false
+        nowPlayingTab = 1
+        nowPlayingOpen = true
     }
 
     function toggleNowPlaying() {
-        nowPlayingOpen = !nowPlayingOpen
-        if (nowPlayingOpen) {
-            queueOpen = false
-            lyricsOpen = false
+        if (nowPlayingOpen && nowPlayingTab === 0) {
+            nowPlayingOpen = false
+            return
         }
+        visualizerOpen = false
+        fullscreenVisualizer = false
+        settingsOpen = false
+        queueOpen = false
+        nowPlayingTab = 0
+        nowPlayingOpen = true
     }
 
     // Centralized modal guard so shortcuts cannot leak behind any open dialog/popup.
@@ -368,7 +375,7 @@ ApplicationWindow {
     function selectView(index) {
         fullscreenVisualizer = false
         visualizerOpen = false
-        lyricsOpen = false
+        nowPlayingOpen = false
         settingsOpen = false
         currentView = index
         if (backend.searchActive)
@@ -413,7 +420,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+M"; enabled: !win.anyModalOpen; onActivated: backend.toggleMute() }
     Shortcut { sequence: "Ctrl+,"; enabled: !win.anyModalOpen; onActivated: { if (!win.miniPlayer) win.toggleSettings() } }
     Shortcut { sequence: "S"; enabled: !win.typing && !win.miniPlayer && !win.settingsOpen; onActivated: win.toggleStats() }
-    Shortcut { sequence: "Ctrl+F"; enabled: !win.anyModalOpen; onActivated: { win.fullscreenVisualizer = false; win.visualizerOpen = false; win.lyricsOpen = false; win.settingsOpen = false; searchField.forceActiveFocus(); searchField.selectAll() } }
+    Shortcut { sequence: "Ctrl+F"; enabled: !win.anyModalOpen; onActivated: { win.fullscreenVisualizer = false; win.visualizerOpen = false; win.nowPlayingOpen = false; win.settingsOpen = false; searchField.forceActiveFocus(); searchField.selectAll() } }
     Shortcut { sequence: "0"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(5) }
     Shortcut { sequence: "1"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(0) }
     Shortcut { sequence: "2"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(1) }
@@ -438,7 +445,7 @@ ApplicationWindow {
             if (win.fullscreenVisualizer) {
                 win.fullscreenVisualizer = false
             } else {
-                win.lyricsOpen = false
+                win.nowPlayingOpen = false
                 win.visualizerOpen = true
                 win.fullscreenVisualizer = true
             }
@@ -470,8 +477,6 @@ ApplicationWindow {
                 backend.closeArtist()
             } else if (win.queueOpen) {
                 win.queueOpen = false
-            } else if (win.lyricsOpen) {
-                win.lyricsOpen = false
             } else if (win.nowPlayingOpen) {
                 win.nowPlayingOpen = false
             }
@@ -3582,42 +3587,6 @@ ApplicationWindow {
                         }
                     }
 
-                    // Dedicated Karaoke Lyrics Stage (lazily instantiated on demand; mutually exclusive with Visualizer)
-                    Loader {
-                        id: lyricsPaneLoader
-                        objectName: "lyricsPane"
-                        anchors.fill: parent
-                        z: 6
-                        active: win.lyricsOpen && !win.fullscreenVisualizer
-                        visible: active
-
-                        sourceComponent: LyricsPane {
-                            id: lyricsPaneItem
-                            anchors.fill: parent
-                            appBackground: win.appBackground
-                            panelColor: win.panelColor
-                            borderColor: win.borderColor
-                            appAccent: win.appAccent
-                            appAccentForeground: win.appAccentForeground
-                            appForeground: win.appForeground
-                            mutedColor: win.mutedColor
-                            selectionColor: win.selectionColor
-                            ambientTint: win.ambientTint
-                            appLight: win.appLight
-                            Component.onCompleted: if (!backend.reducedMotion) lyricsFadeAnim.restart()
-                            NumberAnimation {
-                                id: lyricsFadeAnim
-                                target: lyricsPaneItem
-                                property: "opacity"
-                                from: 0.0
-                                to: 1.0
-                                duration: 180
-                                easing.type: Easing.OutCubic
-                            }
-                            onCloseRequested: win.lyricsOpen = false
-                        }
-                    }
-
                     // Settings Modal Sheet (lazily instantiated on demand for fast launch)
                     Loader {
                         id: settingsSheet
@@ -5556,7 +5525,10 @@ ApplicationWindow {
                 appAccentForeground: win.appAccentForeground
                 appForeground: win.appForeground
                 mutedColor: win.mutedColor
+                appLight: win.appLight
                 compactLayout: win.compactLayout
+                activeTab: win.nowPlayingTab
+                onActiveTabChanged: win.nowPlayingTab = activeTab
                 Component.onCompleted: {
                     if (!backend.reducedMotion) {
                         npSheetAnim.restart()
@@ -5582,7 +5554,6 @@ ApplicationWindow {
                     }
                 }
                 onCloseRequested: win.nowPlayingOpen = false
-                onOpenLyricsRequested: win.toggleLyrics()
                 onOpenEqRequested: eqPopup.open()
                 onOpenInfoRequested: trackId => trackInfoDialog.openForTrack(trackId)
                 onOpenArtistRequested: artist => win.goToArtist(artist)
