@@ -237,6 +237,52 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
                     + qMax(qint64(0), m_savedListenedMs - checkpoint);
             if (result.contains(QStringLiteral("milestones")))
                 result.insert(QStringLiteral("milestones"), milestones);
+            if (result.contains(QStringLiteral("_mixesRaw"))) {
+                const QVariantList rawMixes = result.take(QStringLiteral("_mixesRaw")).toList();
+                QVariantList localizedMixes;
+                localizedMixes.reserve(rawMixes.size());
+                for (const QVariant &entry : rawMixes) {
+                    const QVariantMap m = entry.toMap();
+                    MixEngine::MixResult mr;
+                    MixEngine::parseMixKind(m.value(QStringLiteral("id")).toString(), &mr.kind);
+                    mr.eligible = m.value(QStringLiteral("eligible")).toBool();
+                    mr.reasonKey = m.value(QStringLiteral("reasonKey")).toString();
+                    mr.primaryTopic = m.value(QStringLiteral("primaryTopic")).toString();
+                    mr.avoidedTopic = m.value(QStringLiteral("avoidedTopic")).toString();
+                    mr.preferredTopic = m.value(QStringLiteral("preferredTopic")).toString();
+                    mr.eligibility.kind = mr.kind;
+                    mr.eligibility.eligible = mr.eligible;
+                    mr.eligibility.currentTracks = m.value(QStringLiteral("currentTracks")).toInt();
+                    mr.eligibility.requiredTracks = m.value(QStringLiteral("requiredTracks")).toInt();
+                    mr.eligibility.currentSecondary = m.value(QStringLiteral("currentSecondary")).toInt();
+                    mr.eligibility.requiredSecondary = m.value(QStringLiteral("requiredSecondary")).toInt();
+                    mr.eligibility.currentListenedMs = m.value(QStringLiteral("currentListenedMs")).toLongLong();
+                    mr.eligibility.requiredListenedMs = m.value(QStringLiteral("requiredListenedMs")).toLongLong();
+                    mr.eligibility.currentPlays = m.value(QStringLiteral("currentPlays")).toInt();
+                    mr.eligibility.requiredPlays = m.value(QStringLiteral("requiredPlays")).toInt();
+                    mr.eligibility.unlockHintKey = m.value(QStringLiteral("unlockHintKey")).toString();
+
+                    QVariantMap card;
+                    card.insert(QStringLiteral("id"), MixEngine::mixKindId(mr.kind));
+                    card.insert(QStringLiteral("title"), mixTitle(mr.kind));
+                    card.insert(QStringLiteral("subtitle"), mixSubtitle(mr.kind));
+                    card.insert(QStringLiteral("eligible"), mr.eligible);
+                    card.insert(QStringLiteral("reason"), mr.eligible ? mixReasonText(mr) : QString());
+                    card.insert(QStringLiteral("unlockHint"), mr.eligible ? QString() : mixUnlockHintText(mr.eligibility));
+                    card.insert(QStringLiteral("tracks"), m.value(QStringLiteral("tracks")).toList());
+                    card.insert(QStringLiteral("trackCount"), m.value(QStringLiteral("tracks")).toList().size());
+                    card.insert(QStringLiteral("coverUrls"), m.value(QStringLiteral("coverUrls")).toStringList());
+                    card.insert(QStringLiteral("accent"), m.value(QStringLiteral("accent")).toString());
+                    card.insert(QStringLiteral("seed"), m.value(QStringLiteral("seed")).toULongLong());
+                    localizedMixes.append(card);
+                }
+                result.insert(QStringLiteral("mixes"), localizedMixes);
+                m_homeMixes = localizedMixes;
+                emit homeMixesChanged();
+            } else if (!m_homeMixes.isEmpty()) {
+                m_homeMixes.clear();
+                emit homeMixesChanged();
+            }
             m_homeRecommendations = result;
             emit homeRecommendationsChanged();
             setHomeRecommendationsState(QStringLiteral("ready"));
@@ -2477,6 +2523,7 @@ void Backend::playCollection(QVector<Track> tracks, qint64 startTrackId) {
         return;
     }
     finishListening(false);
+    clearActiveMixSession();
     if (startTrackId > 0) {
         int pos = -1;
         for (int i = 0; i < tracks.size(); ++i) {
@@ -2616,12 +2663,13 @@ void Backend::playTrack(qint64 trackId) {
 void Backend::playQueueItem(qint64 queueItemId) {
     for (int i = 0; i < m_queue.size(); ++i) {
         if (m_queue[i].id == queueItemId) {
-            finishListening(false);
+            finishListening(false, false);
             if (hasCurrentTrack())
                 m_history.append(m_queue[m_currentIndex].id);
             m_currentIndex = i;
             m_settings.currentQueueItemId = queueItemId;
             m_consecutiveErrors = 0;
+            adaptActiveMixTail();
             persistSettings();
             startCurrentTrack();
             return;
@@ -2785,7 +2833,7 @@ void Backend::recordMeasuredPlay(qint64 trackId) {
     }
 }
 
-void Backend::finishListening(bool naturalEnd) {
+void Backend::finishListening(bool naturalEnd, bool allowMixAdaptation) {
     if (m_listeningHistoryId <= 0)
         return;
     QString outcome;
@@ -2806,10 +2854,340 @@ void Backend::finishListening(bool naturalEnd) {
         if (!m_database.finishListening(m_listeningHistoryId, m_listenedMs, outcome, &error) && !error.isEmpty())
             setError(error);
     }
+    if (outcome == QStringLiteral("skipped") && m_mixSession.active && hasCurrentTrack()) {
+        recordMixSessionSkip(m_queue[m_currentIndex].track);
+        if (allowMixAdaptation)
+            adaptActiveMixTail();
+    }
     m_listeningHistoryId = 0;
     m_listenedMs = 0;
     m_savedListenedMs = 0;
     emit homeHistoryChanged();
+}
+
+void Backend::clearActiveMixSession() {
+    if (!m_mixSession.active)
+        return;
+    m_mixSession.clear();
+    emit activeMixChanged();
+}
+
+void Backend::recordMixSessionSkip(const Track &track) {
+    if (!m_mixSession.active)
+        return;
+    m_mixSession.feedback.skippedTrackIds.insert(track.id);
+    if (!track.genre.isEmpty())
+        m_mixSession.feedback.genreSkips[track.genre] = m_mixSession.feedback.genreSkips.value(track.genre, 0) + 1;
+    const QString artistKey = MixEngine::normalizeArtistKey(track.artist);
+    if (!artistKey.isEmpty())
+        m_mixSession.feedback.artistSkips[artistKey] = m_mixSession.feedback.artistSkips.value(artistKey, 0) + 1;
+    m_mixSession.adaptationPending = true;
+}
+
+void Backend::adaptActiveMixTail() {
+    if (!m_mixSession.active || !m_mixSession.adaptationPending || !hasCurrentTrack())
+        return;
+    m_mixSession.adaptationPending = false;
+    if (m_currentIndex + 1 >= m_queue.size())
+        return;
+
+    QVector<qint64> keptIds;
+    keptIds.reserve(m_currentIndex + 1);
+    for (int i = 0; i <= m_currentIndex; ++i)
+        keptIds.append(m_queue[i].track.id);
+
+    QVector<qint64> tailIds;
+    tailIds.reserve(m_queue.size() - (m_currentIndex + 1));
+    for (int i = m_currentIndex + 1; i < m_queue.size(); ++i)
+        tailIds.append(m_queue[i].track.id);
+
+    QString err;
+    const auto adaptation = m_database.adaptMixQueueTail(
+        m_mixSession.kind, QDateTime::currentSecsSinceEpoch(), m_mixSession.seed,
+        keptIds, tailIds, m_mixSession.feedback, &err);
+    if (!err.isEmpty() || !adaptation.adapted)
+        return;
+
+    const QVector<QueueItem> newTailItems = m_database.replaceQueueTail(m_currentIndex, adaptation.newTailTrackIds, &err);
+    if (!err.isEmpty())
+        return;
+
+    m_queue.resize(m_currentIndex + 1);
+    m_queue.reserve(m_currentIndex + 1 + newTailItems.size());
+    for (const QueueItem &qi : newTailItems)
+        m_queue.append(qi);
+
+    m_unshuffledQueueOrder.clear();
+    m_unshuffledQueueOrder.reserve(m_queue.size());
+    for (const QueueItem &qi : m_queue)
+        m_unshuffledQueueOrder.append(qi.id);
+
+    m_queueModel.setItems(m_queue);
+    syncGaplessNextTrack();
+
+    if (!adaptation.avoidedTopic.isEmpty() && !adaptation.preferredTopic.isEmpty()) {
+        m_mixSession.adaptationNotice = tr("Adjusted mix: fewer %1 tracks, more %2")
+                                            .arg(adaptation.avoidedTopic, adaptation.preferredTopic);
+    } else if (!adaptation.avoidedTopic.isEmpty()) {
+        m_mixSession.adaptationNotice = tr("Adjusted mix: fewer %1 tracks").arg(adaptation.avoidedTopic);
+    } else {
+        m_mixSession.adaptationNotice = tr("Adjusted mix based on recent skips");
+    }
+    setStatus(m_mixSession.adaptationNotice);
+    emit activeMixChanged();
+}
+
+QString Backend::mixTitle(MixEngine::MixKind kind) const {
+    switch (kind) {
+    case MixEngine::MixKind::Supermix: return tr("Supermix");
+    case MixEngine::MixKind::Replay: return tr("Replay Mix");
+    case MixEngine::MixKind::Discover: return tr("Discover Mix");
+    }
+    return tr("Supermix");
+}
+
+QString Backend::mixSubtitle(MixEngine::MixKind kind) const {
+    switch (kind) {
+    case MixEngine::MixKind::Supermix: return tr("Favorites, momentum, and fresh picks");
+    case MixEngine::MixKind::Replay: return tr("Heavy rotation and dependable repeats");
+    case MixEngine::MixKind::Discover: return tr("Underplayed gems tailored to your taste");
+    }
+    return {};
+}
+
+QString Backend::mixReasonText(const MixEngine::MixResult &mix) const {
+    if (mix.reasonKey == QStringLiteral("adapted_genre") || mix.reasonKey == QStringLiteral("adapted_artist")) {
+        if (!mix.avoidedTopic.isEmpty() && !mix.preferredTopic.isEmpty())
+            return tr("Shifted away from %1 toward %2 after recent skips").arg(mix.avoidedTopic, mix.preferredTopic);
+        if (!mix.avoidedTopic.isEmpty())
+            return tr("Shifted away from %1 after recent skips").arg(mix.avoidedTopic);
+    }
+    if (mix.reasonKey == QStringLiteral("supermix_genre") && !mix.primaryTopic.isEmpty())
+        return tr("Built from your %1 completions, favorites, and fresh picks").arg(mix.primaryTopic);
+    if (mix.reasonKey == QStringLiteral("supermix_balanced"))
+        return tr("Built from your recent completions, favorites, and underplayed tracks");
+    if (mix.reasonKey == QStringLiteral("replay_rotation"))
+        return tr("Ranked by your recent plays, completed listens, and favorites");
+    if (mix.reasonKey == QStringLiteral("discover_genre") && !mix.primaryTopic.isEmpty())
+        return tr("Underplayed tracks matched to your %1 listening").arg(mix.primaryTopic);
+    if (mix.reasonKey == QStringLiteral("discover_taste"))
+        return tr("Underplayed tracks matched to your completed listens and favorites");
+    return tr("Generated locally from your library and listening history");
+}
+
+QString Backend::mixUnlockHintText(const MixEngine::MixEligibility &e) const {
+    if (e.unlockHintKey == QStringLiteral("need_tracks")) {
+        const int remaining = qMax(1, e.requiredTracks - e.currentTracks);
+        return tr("Add %1 more tracks to unlock (%2/%3)")
+            .arg(remaining).arg(e.currentTracks).arg(e.requiredTracks);
+    }
+    if (e.unlockHintKey == QStringLiteral("need_listening")) {
+        const int remaining = qMax(1, e.requiredSecondary - e.currentSecondary);
+        return tr("Play %1 more tracks or listen for 15 min to unlock").arg(remaining);
+    }
+    if (e.unlockHintKey == QStringLiteral("need_played_tracks")) {
+        const int remaining = qMax(1, e.requiredTracks - e.currentTracks);
+        return tr("Play %1 more distinct tracks to unlock (%2/%3)")
+            .arg(remaining).arg(e.currentTracks).arg(e.requiredTracks);
+    }
+    if (e.unlockHintKey == QStringLiteral("need_replay_depth")) {
+        const int mins = static_cast<int>(e.currentListenedMs / 60000);
+        return tr("Listen for 30 min (%1/30 min) or record 15 plays (%2/15) to unlock")
+            .arg(mins).arg(e.currentPlays);
+    }
+    if (e.unlockHintKey == QStringLiteral("need_underplayed")) {
+        return tr("Needs at least %1 underplayed tracks (%2/%1)")
+            .arg(e.requiredSecondary).arg(e.currentSecondary);
+    }
+    if (e.unlockHintKey == QStringLiteral("need_taste_profile")) {
+        return tr("Favorite or complete 5 tracks, or listen for 10 min to unlock");
+    }
+    if (e.unlockHintKey == QStringLiteral("need_more_variety")) {
+        return tr("Needs more artist variety in your library to build a 10-track mix");
+    }
+    return tr("Keep listening to unlock this mix");
+}
+
+QVariantMap Backend::buildMixCard(const MixEngine::MixResult &mix, const QVector<Track> &tracks) const {
+    QVariantList trackEntries;
+    QStringList coverUrls;
+    QSet<QString> seenCovers;
+    QString accent;
+    trackEntries.reserve(tracks.size());
+    for (const Track &track : tracks) {
+        const QString artUrl = track.artworkPath.isEmpty() ? QString() : QUrl::fromLocalFile(track.artworkPath).toString();
+        if (!artUrl.isEmpty() && !seenCovers.contains(artUrl) && coverUrls.size() < 4) {
+            seenCovers.insert(artUrl);
+            coverUrls.append(artUrl);
+        }
+        if (accent.isEmpty() && !track.artworkAccent.isEmpty())
+            accent = track.artworkAccent;
+        trackEntries.append(QVariantMap{
+            {QStringLiteral("id"), track.id},
+            {QStringLiteral("title"), track.title},
+            {QStringLiteral("artist"), track.artist},
+            {QStringLiteral("album"), track.album},
+            {QStringLiteral("duration"), track.durationSeconds},
+            {QStringLiteral("genre"), track.genre},
+            {QStringLiteral("artwork"), artUrl},
+            {QStringLiteral("accent"), track.artworkAccent},
+        });
+    }
+    return QVariantMap{
+        {QStringLiteral("id"), MixEngine::mixKindId(mix.kind)},
+        {QStringLiteral("title"), mixTitle(mix.kind)},
+        {QStringLiteral("subtitle"), mixSubtitle(mix.kind)},
+        {QStringLiteral("eligible"), mix.eligible},
+        {QStringLiteral("reason"), mix.eligible ? mixReasonText(mix) : QString()},
+        {QStringLiteral("unlockHint"), mix.eligible ? QString() : mixUnlockHintText(mix.eligibility)},
+        {QStringLiteral("tracks"), trackEntries},
+        {QStringLiteral("trackCount"), static_cast<int>(trackEntries.size())},
+        {QStringLiteral("coverUrls"), coverUrls},
+        {QStringLiteral("accent"), accent},
+    };
+}
+
+void Backend::playMix(const QString &mixId) {
+    MixEngine::MixKind kind;
+    if (!MixEngine::parseMixKind(mixId, &kind)) {
+        setError(tr("Unknown mix."));
+        return;
+    }
+
+    QVector<qint64> trackIds;
+    quint64 mixSeed = static_cast<quint64>(QDateTime::currentSecsSinceEpoch() / 86400)
+                      ^ (m_mixRefreshNonces.value(mixId, 0) * UINT64_C(0x9e3779b97f4a7c15));
+
+    for (const QVariant &entry : m_homeMixes) {
+        const QVariantMap card = entry.toMap();
+        if (card.value(QStringLiteral("id")).toString() == mixId) {
+            if (!card.value(QStringLiteral("eligible")).toBool()) {
+                setError(card.value(QStringLiteral("unlockHint")).toString());
+                return;
+            }
+            if (card.contains(QStringLiteral("seed")))
+                mixSeed = card.value(QStringLiteral("seed")).toULongLong();
+            for (const QVariant &t : card.value(QStringLiteral("tracks")).toList()) {
+                const qint64 tid = t.toMap().value(QStringLiteral("id")).toLongLong();
+                if (tid > 0)
+                    trackIds.append(tid);
+            }
+            break;
+        }
+    }
+
+    // Fallback: compute directly if Home hasn't loaded mixes yet.
+    if (trackIds.isEmpty()) {
+        QString err;
+        const auto res = m_database.homeMix(kind, QDateTime::currentSecsSinceEpoch(), mixSeed, {}, MixEngine::kDefaultMixTargetSize, &err);
+        if (!err.isEmpty()) {
+            setError(err);
+            return;
+        }
+        if (!res.eligible || res.trackIds.isEmpty()) {
+            setError(mixUnlockHintText(res.eligibility));
+            return;
+        }
+        trackIds = res.trackIds;
+    }
+
+    QString err;
+    const QVector<Track> tracks = m_database.tracksByIds(trackIds, &err);
+    if (!err.isEmpty()) {
+        setError(err);
+        return;
+    }
+    if (tracks.isEmpty()) {
+        setError(tr("No playable tracks are available for this mix."));
+        return;
+    }
+
+    playCollection(tracks);
+    if (hasCurrentTrack()) {
+        m_mixSession.clear();
+        m_mixSession.active = true;
+        m_mixSession.mixId = mixId;
+        m_mixSession.kind = kind;
+        m_mixSession.seed = mixSeed;
+        emit activeMixChanged();
+    }
+}
+
+void Backend::refreshMix(const QString &mixId) {
+    MixEngine::MixKind kind;
+    if (!MixEngine::parseMixKind(mixId, &kind))
+        return;
+    m_mixRefreshNonces[mixId] = m_mixRefreshNonces.value(mixId, 0) + 1;
+    requestHomeRecommendations();
+}
+
+qint64 Backend::saveMixAsPlaylist(const QString &mixId, const QString &name) {
+    MixEngine::MixKind kind;
+    if (!MixEngine::parseMixKind(mixId, &kind)) {
+        setError(tr("Unknown mix."));
+        return 0;
+    }
+
+    QVector<qint64> trackIds;
+    for (const QVariant &entry : m_homeMixes) {
+        const QVariantMap card = entry.toMap();
+        if (card.value(QStringLiteral("id")).toString() == mixId) {
+            if (!card.value(QStringLiteral("eligible")).toBool()) {
+                setError(card.value(QStringLiteral("unlockHint")).toString());
+                return 0;
+            }
+            for (const QVariant &t : card.value(QStringLiteral("tracks")).toList()) {
+                const qint64 tid = t.toMap().value(QStringLiteral("id")).toLongLong();
+                if (tid > 0)
+                    trackIds.append(tid);
+            }
+            break;
+        }
+    }
+    if (trackIds.isEmpty()) {
+        QString err;
+        const quint64 seed = static_cast<quint64>(QDateTime::currentSecsSinceEpoch() / 86400)
+                             ^ (m_mixRefreshNonces.value(mixId, 0) * UINT64_C(0x9e3779b97f4a7c15));
+        const auto res = m_database.homeMix(kind, QDateTime::currentSecsSinceEpoch(), seed, {}, MixEngine::kDefaultMixTargetSize, &err);
+        if (!err.isEmpty() || !res.eligible || res.trackIds.isEmpty()) {
+            setError(err.isEmpty() ? mixUnlockHintText(res.eligibility) : err);
+            return 0;
+        }
+        trackIds = res.trackIds;
+    }
+
+    QString targetName = name.trimmed();
+    if (targetName.isEmpty())
+        targetName = mixTitle(kind);
+
+    QString err;
+    Playlist created = m_database.createPlaylist(targetName, &err);
+    if (created.id <= 0 && name.trimmed().isEmpty()) {
+        // Append local date if default mix name already exists as a playlist.
+        const QString datedName = QStringLiteral("%1 (%2)").arg(targetName, QDate::currentDate().toString(Qt::ISODate));
+        err.clear();
+        created = m_database.createPlaylist(datedName, &err);
+        if (created.id <= 0) {
+            for (int n = 2; n <= 99 && created.id <= 0; ++n) {
+                err.clear();
+                created = m_database.createPlaylist(QStringLiteral("%1 (%2)").arg(datedName).arg(n), &err);
+            }
+        }
+    }
+    if (created.id <= 0) {
+        setError(err.isEmpty() ? tr("Could not save mix as playlist.") : err);
+        return 0;
+    }
+
+    const int added = m_database.addTracksToPlaylist(created.id, trackIds, &err);
+    if (added <= 0 && !err.isEmpty()) {
+        setError(err);
+        return 0;
+    }
+
+    reloadPlaylistsOnly();
+    setStatus(tr("Saved %1 as playlist \"%2\".").arg(mixTitle(kind), created.name));
+    return created.id;
 }
 
 bool Backend::setHomePreferences(const QVariantMap &preferences) {
@@ -2894,7 +3272,12 @@ void Backend::requestHomeRecommendations() {
     m_homeJobZone = zone;
     m_homeJobDate = localNow.date();
     m_homeJobUtcDay = now / 86400;
-    m_homeRecommendationsWatcher.setFuture(QtConcurrent::run([path, now, localNow, zone, historyId, visibleSections] {
+    const quint64 dayBaseSeed = static_cast<quint64>(now / 86400);
+    const quint64 supermixSeed = dayBaseSeed ^ (m_mixRefreshNonces.value(QStringLiteral("supermix"), 0) * UINT64_C(0x9e3779b97f4a7c15));
+    const quint64 replaySeed = (dayBaseSeed ^ UINT64_C(0x9e3779b97f4a7c15)) ^ (m_mixRefreshNonces.value(QStringLiteral("replay"), 0) * UINT64_C(0xbf58476d1ce4e5b9));
+    const quint64 discoverSeed = (dayBaseSeed ^ UINT64_C(0xbf58476d1ce4e5b9)) ^ (m_mixRefreshNonces.value(QStringLiteral("discover"), 0) * UINT64_C(0x94d049bb133111eb));
+    m_homeRecommendationsWatcher.setFuture(QtConcurrent::run([path, now, localNow, zone, historyId, visibleSections,
+                                                              supermixSeed, replaySeed, discoverSeed] {
         QVariantMap result;
         result.insert(QStringLiteral("_day"), now / 86400);
         result.insert(QStringLiteral("_localDate"), localNow.date());
@@ -2904,6 +3287,70 @@ void Backend::requestHomeRecommendations() {
         QString error;
         if (!database.openReadOnly(path, &error) || !database.beginReadSnapshot(&error))
             return QVariantMap{{QStringLiteral("_error"), error}};
+        if (visibleSections.contains(QStringLiteral("mixes"))) {
+            const auto mixes = database.homeMixes(now, supermixSeed, replaySeed, discoverSeed,
+                                                  MixEngine::kDefaultMixTargetSize, &error);
+            if (!error.isEmpty())
+                return QVariantMap{{QStringLiteral("_error"), error}};
+            QVariantList rawMixes;
+            rawMixes.reserve(mixes.size());
+            const quint64 seeds[3] = {supermixSeed, replaySeed, discoverSeed};
+            for (int idx = 0; idx < mixes.size(); ++idx) {
+                const auto &mix = mixes[idx];
+                QVector<Track> resolved;
+                if (mix.eligible && !mix.trackIds.isEmpty()) {
+                    resolved = database.tracksByIds(mix.trackIds, &error);
+                    if (!error.isEmpty())
+                        return QVariantMap{{QStringLiteral("_error"), error}};
+                }
+                QVariantList trackEntries;
+                QStringList coverUrls;
+                QSet<QString> seenCovers;
+                QString accent;
+                trackEntries.reserve(resolved.size());
+                for (const Track &track : resolved) {
+                    const QString artUrl = track.artworkPath.isEmpty() ? QString() : QUrl::fromLocalFile(track.artworkPath).toString();
+                    if (!artUrl.isEmpty() && !seenCovers.contains(artUrl) && coverUrls.size() < 4) {
+                        seenCovers.insert(artUrl);
+                        coverUrls.append(artUrl);
+                    }
+                    if (accent.isEmpty() && !track.artworkAccent.isEmpty())
+                        accent = track.artworkAccent;
+                    trackEntries.append(QVariantMap{
+                        {QStringLiteral("id"), track.id},
+                        {QStringLiteral("title"), track.title},
+                        {QStringLiteral("artist"), track.artist},
+                        {QStringLiteral("album"), track.album},
+                        {QStringLiteral("duration"), track.durationSeconds},
+                        {QStringLiteral("genre"), track.genre},
+                        {QStringLiteral("artwork"), artUrl},
+                        {QStringLiteral("accent"), track.artworkAccent},
+                    });
+                }
+                rawMixes.append(QVariantMap{
+                    {QStringLiteral("id"), MixEngine::mixKindId(mix.kind)},
+                    {QStringLiteral("eligible"), mix.eligible},
+                    {QStringLiteral("reasonKey"), mix.reasonKey},
+                    {QStringLiteral("primaryTopic"), mix.primaryTopic},
+                    {QStringLiteral("avoidedTopic"), mix.avoidedTopic},
+                    {QStringLiteral("preferredTopic"), mix.preferredTopic},
+                    {QStringLiteral("currentTracks"), mix.eligibility.currentTracks},
+                    {QStringLiteral("requiredTracks"), mix.eligibility.requiredTracks},
+                    {QStringLiteral("currentSecondary"), mix.eligibility.currentSecondary},
+                    {QStringLiteral("requiredSecondary"), mix.eligibility.requiredSecondary},
+                    {QStringLiteral("currentListenedMs"), mix.eligibility.currentListenedMs},
+                    {QStringLiteral("requiredListenedMs"), mix.eligibility.requiredListenedMs},
+                    {QStringLiteral("currentPlays"), mix.eligibility.currentPlays},
+                    {QStringLiteral("requiredPlays"), mix.eligibility.requiredPlays},
+                    {QStringLiteral("unlockHintKey"), mix.eligibility.unlockHintKey},
+                    {QStringLiteral("tracks"), trackEntries},
+                    {QStringLiteral("coverUrls"), coverUrls},
+                    {QStringLiteral("accent"), accent},
+                    {QStringLiteral("seed"), idx < 3 ? seeds[idx] : supermixSeed},
+                });
+            }
+            result.insert(QStringLiteral("_mixesRaw"), rawMixes);
+        }
         if (visibleSections.contains(QStringLiteral("milestones"))) {
             result.insert(QStringLiteral("milestones"), database.listeningMilestones(&error, historyId));
             if (!error.isEmpty())
@@ -3064,7 +3511,7 @@ void Backend::toggleMute() {
 void Backend::nextTrack() {
     if (hasCurrentTrack()
         && (m_currentIndex + 1 < m_queue.size() || m_settings.repeatMode == QStringLiteral("all")))
-        finishListening(false);
+        finishListening(false, true);
     m_consecutiveErrors = 0;
     advanceTrack(false);
 }
@@ -3126,10 +3573,11 @@ void Backend::previousTrack() {
         target = m_currentIndex - 1;
 
     if (target >= 0) {
-        finishListening(false);
+        finishListening(false, false);
         m_currentIndex = target;
         m_settings.currentQueueItemId = m_queue[m_currentIndex].id;
         m_consecutiveErrors = 0;
+        adaptActiveMixTail();
         persistSettings();
         startCurrentTrack();
     } else {
@@ -3765,6 +4213,7 @@ void Backend::moveQueueItem(qint64 queueItemId, int toIndex) {
 
 void Backend::clearQueue() {
     finishListening(false);
+    clearActiveMixSession();
     m_audio.stop();
     m_audio.setNextFile({});
     m_gaplessNextIndex = -1;

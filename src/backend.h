@@ -21,6 +21,7 @@
 #include "lyrics.h"
 #include "lyricsfetcher.h"
 #include "metadatamatcher.h"
+#include "mixengine.h"
 #include "models.h"
 #include "mpris.h"
 #include "notifier.h"
@@ -113,6 +114,9 @@ class Backend : public QObject {
     Q_PROPERTY(QString genreFilter READ genreFilter NOTIFY libraryChanged)
     Q_PROPERTY(QVariantMap homeRecommendations READ homeRecommendations NOTIFY homeRecommendationsChanged)
     Q_PROPERTY(QString homeRecommendationsState READ homeRecommendationsState NOTIFY homeRecommendationsStateChanged)
+    Q_PROPERTY(QVariantList homeMixes READ homeMixes NOTIFY homeMixesChanged)
+    Q_PROPERTY(QString activeMixId READ activeMixId NOTIFY activeMixChanged)
+    Q_PROPERTY(QString activeMixAdaptation READ activeMixAdaptation NOTIFY activeMixChanged)
     Q_PROPERTY(QVariantList albumGroupingSuggestions READ albumGroupingSuggestions NOTIFY albumGroupingSuggestionsChanged)
     Q_PROPERTY(QString albumGroupingSuggestionsState READ albumGroupingSuggestionsState NOTIFY albumGroupingSuggestionsChanged)
     Q_PROPERTY(QString albumGroupingApprovalState READ albumGroupingApprovalState NOTIFY albumGroupingApprovalChanged)
@@ -375,6 +379,12 @@ public:
     void checkHomeCalendar();
     QVariantMap homeRecommendations() const { return m_homeRecommendations; }
     QString homeRecommendationsState() const { return m_homeRecommendationsState; }
+    QVariantList homeMixes() const { return m_homeMixes; }
+    QString activeMixId() const { return m_mixSession.active ? m_mixSession.mixId : QString(); }
+    QString activeMixAdaptation() const { return m_mixSession.active ? m_mixSession.adaptationNotice : QString(); }
+    Q_INVOKABLE void playMix(const QString &mixId);
+    Q_INVOKABLE void refreshMix(const QString &mixId);
+    Q_INVOKABLE qint64 saveMixAsPlaylist(const QString &mixId, const QString &name = {});
     Q_INVOKABLE bool setHomePreferences(const QVariantMap &preferences);
     Q_INVOKABLE void resetHomePreferences();
     Q_INVOKABLE void stopPlayback();
@@ -450,6 +460,8 @@ signals:
     void homeHistoryChanged();
     void homeRecommendationsChanged();
     void homeRecommendationsStateChanged();
+    void homeMixesChanged();
+    void activeMixChanged();
     void albumGroupingSuggestionsChanged();
     void albumGroupingApprovalChanged();
     void hiddenTracksChanged();
@@ -491,7 +503,15 @@ private:
     void startCurrentTrack(double startPosition = 0.0, bool fadeIn = false);
     void recordMeasuredPlay(qint64 trackId);
     void flushListeningTime();
-    void finishListening(bool naturalEnd);
+    void finishListening(bool naturalEnd, bool allowMixAdaptation = false);
+    void recordMixSessionSkip(const Track &track);
+    void adaptActiveMixTail();
+    void clearActiveMixSession();
+    QVariantMap buildMixCard(const MixEngine::MixResult &mix, const QVector<Track> &tracks) const;
+    QString mixTitle(MixEngine::MixKind kind) const;
+    QString mixSubtitle(MixEngine::MixKind kind) const;
+    QString mixReasonText(const MixEngine::MixResult &mix) const;
+    QString mixUnlockHintText(const MixEngine::MixEligibility &eligibility) const;
     void advanceTrack(bool fromEos, bool fadeInNext = false);
     void syncGaplessNextTrack();
     void onGaplessTransitioned();
@@ -577,6 +597,26 @@ private:
     qint64 m_homeJobUtcDay = 0;
     QVariantMap m_homeRecommendations;
     QString m_homeRecommendationsState = QStringLiteral("loading");
+    QVariantList m_homeMixes;
+    QHash<QString, quint64> m_mixRefreshNonces;
+    struct MixSessionContext {
+        bool active = false;
+        bool adaptationPending = false;
+        QString mixId;
+        MixEngine::MixKind kind = MixEngine::MixKind::Supermix;
+        quint64 seed = 0;
+        MixEngine::SessionFeedback feedback;
+        QString adaptationNotice;
+        void clear() {
+            active = false;
+            adaptationPending = false;
+            mixId.clear();
+            seed = 0;
+            feedback = {};
+            adaptationNotice.clear();
+        }
+    };
+    MixSessionContext m_mixSession;
     void setHomeRecommendationsState(const QString &state);
     bool m_homeRecommendationsPending = false;
     bool m_homeRecommendationsInFlight = false;

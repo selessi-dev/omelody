@@ -224,7 +224,7 @@ Item {
                 }
                 continue
             }
-            if (s.id === "milestones" || s.id === "genres")
+            if (s.id === "mixes" || s.id === "milestones" || s.id === "genres")
                 continue
             if (s.id === "unplayedAlbums" || s.id === "favoriteAlbums" || s.id === "suggestedAlbums") {
                 if (s.visible) {
@@ -442,7 +442,7 @@ Item {
                     }
                     Label {
                         objectName: "homeEmpty_" + modelData.id
-                        visible: modelData.id !== "milestones" && (modelData.id === "continue" ? !root.continueAvailable : root.showSnapshot && items.length === 0)
+                        visible: modelData.id !== "mixes" && modelData.id !== "milestones" && (modelData.id === "continue" ? !root.continueAvailable : root.showSnapshot && items.length === 0)
                         text: modelData.id === "continue" ? (backend.hasCurrentTrack ? qsTr("Matching items are already shown in other Home sections.") : qsTr("Nothing to resume yet.")) : root.emptyMessage(modelData.id)
                         color: root.secondaryText
                         wrapMode: Text.WordWrap
@@ -488,7 +488,7 @@ Item {
                         ProgressBar { objectName: modelData.id === "milestones" ? "homeMilestoneTimeProgress" : ""; Layout.fillWidth: true; Accessible.name: timeLabel.text; from: 0; to: milestonePanel.target(milestonePanel.stats.milliseconds, [60000, 600000, 3600000, 36000000, 360000000]) / 60000; value: Math.min(to, milestonePanel.stats.milliseconds / 60000) }
                     }
                     GridLayout {
-                        visible: modelData.id !== "continue" && modelData.id !== "milestones" && modelData.id !== "genres" && root.showSnapshot
+                        visible: modelData.id !== "continue" && modelData.id !== "mixes" && modelData.id !== "milestones" && modelData.id !== "genres" && root.showSnapshot
                         Layout.fillWidth: true
                         columns: Math.max(1, Math.floor(width / 220))
                         columnSpacing: 10

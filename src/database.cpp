@@ -18,12 +18,12 @@
 
 QVariantMap Database::defaultHomePreferences() {
     QVariantList sections;
-    for (const QString &id : {QStringLiteral("continue"), QStringLiteral("recent"),
+    for (const QString &id : {QStringLiteral("continue"), QStringLiteral("mixes"), QStringLiteral("recent"),
                               QStringLiteral("added"), QStringLiteral("dailyMix"), QStringLiteral("discover"),
                               QStringLiteral("onThisDay"), QStringLiteral("favorites"),
                               QStringLiteral("forgotten"), QStringLiteral("rotation"),
                               QStringLiteral("unplayedAlbums"), QStringLiteral("favoriteAlbums"), QStringLiteral("suggestedAlbums"), QStringLiteral("milestones"), QStringLiteral("genres")})
-        sections.append(QVariantMap{{"id", id}, {"visible", id == "continue" || id == "recent" || id == "added" || id == "dailyMix" || id == "discover"}, {"pinned", false}});
+        sections.append(QVariantMap{{"id", id}, {"visible", id == "continue" || id == "mixes" || id == "recent" || id == "added" || id == "dailyMix" || id == "discover"}, {"pinned", false}});
     return {{"version", 3}, {"density", "comfortable"}, {"sections", sections}};
 }
 
@@ -38,7 +38,7 @@ bool validHomePreferences(const QJsonObject &object) {
     if (!object.value("sections").isArray())
         return false;
     const QJsonArray sections = object.value("sections").toArray();
-    const QSet<QString> allowed = {"continue", "recent", "added", "onThisDay", "dailyMix", "favorites", "forgotten", "rotation", "discover", "unplayedAlbums", "favoriteAlbums", "suggestedAlbums", "milestones", "genres"};
+    const QSet<QString> allowed = {"continue", "mixes", "recent", "added", "onThisDay", "dailyMix", "favorites", "forgotten", "rotation", "discover", "unplayedAlbums", "favoriteAlbums", "suggestedAlbums", "milestones", "genres"};
     QSet<QString> seen;
     for (const QJsonValue &value : sections) {
         if (!value.isObject())
@@ -2581,6 +2581,112 @@ QVector<Track> Database::homeRecommendationTracks(const QString &section, int li
     return out;
 }
 
+QVector<MixEngine::MixResult> Database::homeMixes(qint64 nowSeconds, quint64 supermixSeed, quint64 replaySeed,
+                                                  quint64 discoverSeed, int targetSize, QString *error) const {
+    QMutexLocker lock(&m_mutex);
+    if (error)
+        error->clear();
+    if (!m_db) {
+        if (error)
+            *error = QStringLiteral("No database connection");
+        return {};
+    }
+    const qint64 now = nowSeconds < 0 ? QDateTime::currentSecsSinceEpoch() : nowSeconds;
+    if (replaySeed == (supermixSeed ^ UINT64_C(0x9e3779b97f4a7c15))
+        && discoverSeed == (supermixSeed ^ UINT64_C(0xbf58476d1ce4e5b9))) {
+        return MixEngine::generateAllMixes(m_db, now, supermixSeed, {}, targetSize, error);
+    }
+    QVector<MixEngine::MixResult> results;
+    results.reserve(3);
+    QString err;
+    results.append(MixEngine::generateMix(m_db, MixEngine::MixKind::Supermix, now, supermixSeed, {}, targetSize, &err));
+    if (!err.isEmpty()) {
+        if (error) *error = err;
+        return {};
+    }
+    results.append(MixEngine::generateMix(m_db, MixEngine::MixKind::Replay, now, replaySeed, {}, targetSize, &err));
+    if (!err.isEmpty()) {
+        if (error) *error = err;
+        return {};
+    }
+    results.append(MixEngine::generateMix(m_db, MixEngine::MixKind::Discover, now, discoverSeed, {}, targetSize, &err));
+    if (!err.isEmpty()) {
+        if (error) *error = err;
+        return {};
+    }
+    return results;
+}
+
+MixEngine::MixResult Database::homeMix(MixEngine::MixKind kind, qint64 nowSeconds, quint64 seed,
+                                       const MixEngine::SessionFeedback &feedback,
+                                       int targetSize, QString *error) const {
+    QMutexLocker lock(&m_mutex);
+    if (error)
+        error->clear();
+    if (!m_db) {
+        if (error)
+            *error = QStringLiteral("No database connection");
+        return {};
+    }
+    const qint64 now = nowSeconds < 0 ? QDateTime::currentSecsSinceEpoch() : nowSeconds;
+    return MixEngine::generateMix(m_db, kind, now, seed, feedback, targetSize, error);
+}
+
+MixEngine::TailAdaptationResult Database::adaptMixQueueTail(MixEngine::MixKind kind, qint64 nowSeconds, quint64 seed,
+                                                            const QVector<qint64> &keptTrackIds,
+                                                            const QVector<qint64> &currentTailTrackIds,
+                                                            const MixEngine::SessionFeedback &feedback,
+                                                            QString *error) const {
+    QMutexLocker lock(&m_mutex);
+    if (error)
+        error->clear();
+    if (!m_db) {
+        if (error)
+            *error = QStringLiteral("No database connection");
+        return {};
+    }
+    const qint64 now = nowSeconds < 0 ? QDateTime::currentSecsSinceEpoch() : nowSeconds;
+    return MixEngine::adaptQueueTail(m_db, kind, now, seed, keptTrackIds, currentTailTrackIds, feedback, error);
+}
+
+QVector<Track> Database::tracksByIds(const QVector<qint64> &ids, QString *error) const {
+    QMutexLocker lock(&m_mutex);
+    QVector<Track> out;
+    if (error)
+        error->clear();
+    if (!m_db) {
+        if (error)
+            *error = QStringLiteral("No database connection");
+        return out;
+    }
+    if (ids.isEmpty())
+        return out;
+    const QByteArray sql = QByteArray("SELECT ") + kTrackColumns
+                           + " FROM tracks WHERE id = ?1 "
+                             "AND NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path)";
+    Stmt s(m_db, sql.constData());
+    if (!s.valid()) {
+        if (error)
+            *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+        return out;
+    }
+    out.reserve(ids.size());
+    for (qint64 id : ids) {
+        s.reset();
+        s.bindInt64(1, id);
+        const int rc = s.step();
+        if (rc == SQLITE_ROW) {
+            out.append(readTrack(s));
+        } else if (rc != SQLITE_DONE) {
+            if (error)
+                *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+            out.clear();
+            return out;
+        }
+    }
+    return out;
+}
+
 QVector<Track> Database::mostPlayedTracks(int limit) const {
     QMutexLocker lock(&m_mutex);
     QVector<Track> out;
@@ -3082,6 +3188,80 @@ bool Database::reorderQueue(const QVector<qint64> &orderedIds, QString *error) {
         return false;
     }
     return true;
+}
+
+QVector<QueueItem> Database::replaceQueueTail(int afterPosition, const QVector<qint64> &newTailTrackIds,
+                                              QString *error) {
+    QMutexLocker lock(&m_mutex);
+    QVector<QueueItem> inserted;
+    if (error)
+        error->clear();
+    if (!m_db) {
+        if (error)
+            *error = QStringLiteral("No database connection");
+        return inserted;
+    }
+    if (!exec("BEGIN IMMEDIATE;", error))
+        return inserted;
+
+    // Resolve tracks first so we never insert invalid or excluded track IDs.
+    QHash<qint64, Track> tracksById;
+    {
+        const QByteArray sql = QByteArray("SELECT ") + kTrackColumns
+                               + " FROM tracks WHERE id = ?1 "
+                                 "AND NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path)";
+        Stmt sel(m_db, sql.constData());
+        for (qint64 tid : newTailTrackIds) {
+            if (tid <= 0 || tracksById.contains(tid))
+                continue;
+            sel.reset();
+            sel.bindInt64(1, tid);
+            if (sel.step() == SQLITE_ROW)
+                tracksById.insert(tid, readTrack(sel));
+        }
+    }
+
+    QVector<Track> validTracks;
+    validTracks.reserve(newTailTrackIds.size());
+    for (qint64 tid : newTailTrackIds) {
+        const auto it = tracksById.constFind(tid);
+        if (it != tracksById.constEnd())
+            validTracks.append(it.value());
+    }
+
+    {
+        Stmt del(m_db, "DELETE FROM queue_items WHERE position > ?1");
+        del.bindInt(1, afterPosition);
+        if (del.step() != SQLITE_DONE) {
+            if (error)
+                *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+            exec("ROLLBACK;");
+            return {};
+        }
+    }
+
+    inserted.reserve(validTracks.size());
+    {
+        Stmt ins(m_db, "INSERT INTO queue_items(track_id, position) VALUES (?1, ?2)");
+        for (int i = 0; i < validTracks.size(); ++i) {
+            ins.reset();
+            ins.bindInt64(1, validTracks[i].id);
+            ins.bindInt(2, afterPosition + 1 + i);
+            if (ins.step() != SQLITE_DONE) {
+                if (error)
+                    *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+                exec("ROLLBACK;");
+                return {};
+            }
+            inserted.append(QueueItem{sqlite3_last_insert_rowid(m_db), validTracks[i]});
+        }
+    }
+
+    if (!exec("COMMIT;", error)) {
+        exec("ROLLBACK;");
+        return {};
+    }
+    return inserted;
 }
 
 bool Database::clearQueue(const PlaybackSettings &settings, QString *error) {

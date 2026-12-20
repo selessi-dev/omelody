@@ -9,6 +9,7 @@
 #include <QVector>
 #include <QVariantMap>
 
+#include "mixengine.h"
 #include "models.h"
 
 struct sqlite3;
@@ -112,6 +113,20 @@ public:
     QVector<Track> homeRecommendationTracks(const QString &section, int limit = 24, QString *error = nullptr,
                                              qint64 nowSeconds = -1, const QTimeZone &zone = QTimeZone()) const;
     QVector<Album> homeRecommendationAlbums(bool favorites, int limit = 24, QString *error = nullptr, bool suggestions = false) const;
+    QVector<MixEngine::MixResult> homeMixes(qint64 nowSeconds, quint64 supermixSeed, quint64 replaySeed,
+                                            quint64 discoverSeed,
+                                            int targetSize = MixEngine::kDefaultMixTargetSize,
+                                            QString *error = nullptr) const;
+    MixEngine::MixResult homeMix(MixEngine::MixKind kind, qint64 nowSeconds, quint64 seed,
+                                 const MixEngine::SessionFeedback &feedback = {},
+                                 int targetSize = MixEngine::kDefaultMixTargetSize,
+                                 QString *error = nullptr) const;
+    MixEngine::TailAdaptationResult adaptMixQueueTail(MixEngine::MixKind kind, qint64 nowSeconds, quint64 seed,
+                                                      const QVector<qint64> &keptTrackIds,
+                                                      const QVector<qint64> &currentTailTrackIds,
+                                                      const MixEngine::SessionFeedback &feedback,
+                                                      QString *error = nullptr) const;
+    QVector<Track> tracksByIds(const QVector<qint64> &ids, QString *error = nullptr) const;
     QVector<Track> duplicateTracks() const;
     QHash<qint64, int> playlistCountsByTrack() const;
     ListeningStats listeningStats(int days = 0) const;
@@ -125,6 +140,8 @@ public:
     StoredQueue loadQueue() const;
     bool saveSettings(const PlaybackSettings &settings, QString *error = nullptr);
     bool replaceQueue(QVector<QueueItem> &items, const PlaybackSettings &settings, QString *error = nullptr);
+    QVector<QueueItem> replaceQueueTail(int afterPosition, const QVector<qint64> &newTailTrackIds,
+                                        QString *error = nullptr);
     qint64 insertQueueItem(qint64 trackId, int position, QString *error = nullptr);
     QVector<QueueItem> insertQueueItems(const QVector<qint64> &trackIds, int position, QString *error = nullptr);
     bool removeQueueItem(qint64 queueItemId, QString *error = nullptr);

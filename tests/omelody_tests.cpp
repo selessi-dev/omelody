@@ -3801,7 +3801,7 @@ private slots:
             for (const QVariant &entry : defaults.value("sections").toList())
                 if (entry.toMap().value("visible").toBool())
                     visible << entry.toMap().value("id").toString();
-            QCOMPARE(visible, (QStringList{"continue", "recent", "added", "dailyMix", "discover"}));
+            QCOMPARE(visible, (QStringList{"continue", "mixes", "recent", "added", "dailyMix", "discover"}));
             QVariantMap changed = defaults;
             QVariantList sections = changed.value("sections").toList();
             QVariantMap first = sections.takeFirst().toMap();
@@ -3878,6 +3878,18 @@ private slots:
         Backend backend(dir.path(), true, false);
         const QVariantMap defaults = backend.homePreferences();
         const int queueSize = backend.queueModel()->rowCount();
+        // Hide mixes too so default non-favorite shelves do not touch favorites table.
+        QVariantMap noMixesPrefs = defaults;
+        {
+            QVariantList secs = noMixesPrefs["sections"].toList();
+            for (QVariant &entry : secs) {
+                QVariantMap s = entry.toMap();
+                if (s["id"] == "mixes") s["visible"] = false;
+                entry = s;
+            }
+            noMixesPrefs["sections"] = secs;
+        }
+        QVERIFY(backend.setHomePreferences(noMixesPrefs));
         sqlite3 *sql = nullptr;
         QCOMPARE(sqlite3_open(backend.database().path().toUtf8().constData(), &sql), SQLITE_OK);
         QCOMPARE(sqlite3_exec(sql, "ALTER TABLE favorites RENAME TO hidden_favorites", nullptr, nullptr, nullptr), SQLITE_OK);
@@ -3886,7 +3898,7 @@ private slots:
         const QVariantMap focused = backend.homeRecommendations();
         for (const QString key : {"recent", "added", "added_today", "added_week", "added_month", "dailyMix", "discover"})
             QVERIFY2(focused.contains(key), qPrintable(key));
-        for (const QString key : {"favorites", "forgotten", "rotation", "onThisDay", "unplayedAlbums", "favoriteAlbums", "genres", "milestones"})
+        for (const QString key : {"mixes", "favorites", "forgotten", "rotation", "onThisDay", "unplayedAlbums", "favoriteAlbums", "genres", "milestones"})
             QVERIFY2(!focused.contains(key), qPrintable(key));
 
         QVariantMap prefs = defaults;
@@ -3900,7 +3912,7 @@ private slots:
         QVERIFY(backend.setHomePreferences(prefs));
         backend.requestHomeRecommendations();
         QTRY_COMPARE(backend.homeRecommendationsState(), QString("error"));
-        QVERIFY(backend.setHomePreferences(defaults));
+        QVERIFY(backend.setHomePreferences(noMixesPrefs));
         backend.requestHomeRecommendations();
         QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
         QVERIFY(!backend.homeRecommendations().contains("favorites"));
@@ -3909,7 +3921,7 @@ private slots:
         // A preference change while a job is in flight must discard its result.
         backend.requestHomeRecommendations();
         QVERIFY(backend.setHomePreferences(prefs));
-        QVERIFY(backend.setHomePreferences(defaults));
+        QVERIFY(backend.setHomePreferences(noMixesPrefs));
         QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
         QVERIFY(backend.homeRecommendations().contains("dailyMix"));
         QVERIFY(!backend.homeRecommendations().contains("favorites"));
@@ -5180,6 +5192,145 @@ private slots:
         QVERIFY(pl1 > 0);
         const qint64 dup = backend.createPlaylist("Mix");
         QCOMPARE(dup, 0);
+    }
+
+    void algorithmicHomeMixesAndLiveSkipSteering() {
+        QTemporaryDir dataDir;
+        QTemporaryDir musicDir;
+        QVERIFY(dataDir.isValid() && musicDir.isValid());
+
+        Backend backend(dataDir.path(), true, false, new FakeFilePicker({}));
+
+        // 1. Empty library: Home mixes report honest locked state and never mutate queue.
+        backend.requestHomeRecommendations();
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
+        QCOMPARE(backend.homeMixes().size(), 3);
+        for (const QVariant &v : backend.homeMixes()) {
+            const QVariantMap m = v.toMap();
+            QVERIFY(!m.value("eligible").toBool());
+            QVERIFY(!m.value("unlockHint").toString().isEmpty());
+        }
+        QCOMPARE(backend.queueModel()->rowCount(), 0);
+
+        // 2. Seed 30 real WAV tracks: 15 Country + 15 Rock across distinct artists.
+        QVector<Track> tracks;
+        tracks.reserve(30);
+        for (int i = 1; i <= 30; ++i) {
+            const QString filePath = musicDir.filePath(QStringLiteral("track_%1.wav").arg(i));
+            QVERIFY(writeSineWav(filePath, 440.0 + i * 5.0, 2.0));
+            Track t;
+            t.path = filePath;
+            t.title = QStringLiteral("Track %1").arg(i);
+            t.artist = i <= 15 ? QStringLiteral("Country Artist %1").arg(i) : QStringLiteral("Rock Artist %1").arg(i - 15);
+            t.album = i <= 15 ? QStringLiteral("Country Album") : QStringLiteral("Rock Album");
+            t.genre = i <= 15 ? QStringLiteral("Country") : QStringLiteral("Rock");
+            t.durationSeconds = 180;
+            t.year = 2022;
+            tracks.append(t);
+        }
+        QString err;
+        const auto src = backend.database().reconcileSource(musicDir.path(), tracks, &err);
+        QVERIFY2(src.id > 0, qPrintable(err));
+
+        // Seed listening history: 15 completed plays on Rock tracks + favorites, plus plays on Country tracks.
+        QVector<Track> stored = backend.database().allTracks("title", true);
+        QCOMPARE(stored.size(), 30);
+        QHash<qint64, QString> genreById;
+        qint64 excludedId = 0;
+        QVector<qint64> rockIds;
+        QVector<qint64> countryIds;
+        for (const Track &t : stored) {
+            genreById.insert(t.id, t.genre);
+            if (t.genre == "Rock")
+                rockIds.append(t.id);
+            else
+                countryIds.append(t.id);
+        }
+        excludedId = rockIds.takeLast();
+        QVERIFY(backend.database().excludeTrack(excludedId, &err));
+
+        // Record completed plays on first 10 Rock tracks (favorites + completions) and 5 Country tracks.
+        for (int i = 0; i < 10; ++i) {
+            qint64 hid = 0;
+            QVERIFY(backend.database().recordPlay(rockIds[i], &err, &hid));
+            QVERIFY(backend.database().finishListening(hid, 180000, "completed", &err));
+            QVERIFY(backend.database().recordPlay(rockIds[i], &err, &hid));
+            QVERIFY(backend.database().finishListening(hid, 180000, "completed", &err));
+            if (i < 6)
+                QVERIFY(backend.database().toggleFavorite(rockIds[i], nullptr, &err));
+        }
+        for (int i = 0; i < 5; ++i) {
+            qint64 hid = 0;
+            QVERIFY(backend.database().recordPlay(countryIds[i], &err, &hid));
+            QVERIFY(backend.database().finishListening(hid, 180000, "completed", &err));
+        }
+
+        // 3. Refresh Home mixes: all 3 should now unlock, never include excludedId, and never mutate queue.
+        backend.requestHomeRecommendations();
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
+        QCOMPARE(backend.homeMixes().size(), 3);
+        for (const QVariant &v : backend.homeMixes()) {
+            const QVariantMap m = v.toMap();
+            QVERIFY2(m.value("eligible").toBool(), qPrintable(m.value("id").toString() + ": " + m.value("unlockHint").toString()));
+            QVERIFY(m.value("trackCount").toInt() >= 10);
+            QVERIFY(!m.value("reason").toString().isEmpty());
+            for (const QVariant &tv : m.value("tracks").toList())
+                QVERIFY(tv.toMap().value("id").toLongLong() != excludedId);
+        }
+        QCOMPARE(backend.queueModel()->rowCount(), 0);
+
+        // 4. Save mix as playlist.
+        const qint64 savedPlId = backend.saveMixAsPlaylist("supermix");
+        QVERIFY(savedPlId > 0);
+        QVERIFY(backend.database().playlistTracks(savedPlId).size() >= 10);
+
+        // 5. Play Supermix and test live skip-aware tail steering:
+        //    Construct a controlled Supermix play and replace its queue with Country-heavy head/tail
+        //    while keeping activeMixId == "supermix", OR directly start supermix and skip 2 Country tracks.
+        backend.playMix("supermix");
+        QCOMPARE(backend.activeMixId(), QString("supermix"));
+        QVERIFY(backend.playing());
+        QVERIFY(backend.queueModel()->rowCount() >= 10);
+
+        // Refreshing Home mixes while playing must NOT alter the active queue.
+        const int activeQueueCountBeforeRefresh = backend.queueModel()->rowCount();
+        const qint64 activeTrackBeforeRefresh = backend.currentTrackId();
+        backend.refreshMix("supermix");
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
+        QCOMPARE(backend.queueModel()->rowCount(), activeQueueCountBeforeRefresh);
+        QCOMPARE(backend.currentTrackId(), activeTrackBeforeRefresh);
+
+        // Find two Country tracks in the active queue (or jump to Country tracks via playQueueItem and skip them).
+        // Let's check how many Country tracks are in the queue; ensure at least 3 by checking queue items.
+        QVector<qint64> countryQueueItemIds;
+        for (int i = 0; i < backend.queueModel()->rowCount(); ++i) {
+            const QModelIndex idx = backend.queueModel()->index(i, 0);
+            const qint64 tid = backend.queueModel()->data(idx, QueueListModel::TrackIdRole).toLongLong();
+            const qint64 qid = backend.queueModel()->data(idx, QueueListModel::QueueItemIdRole).toLongLong();
+            if (genreById.value(tid) == "Country")
+                countryQueueItemIds.append(qid);
+        }
+        QVERIFY2(countryQueueItemIds.size() >= 3, "Expected at least 3 Country tracks in Supermix queue");
+        // Jump to first Country track, skip it via nextTrack; jump to second Country track, skip it via nextTrack.
+        backend.playQueueItem(countryQueueItemIds[0]);
+        backend.nextTrack();
+        backend.playQueueItem(countryQueueItemIds[1]);
+        backend.nextTrack();
+
+        // Adaptation should have triggered!
+        QVERIFY2(!backend.activeMixAdaptation().isEmpty(), "Expected live skip adaptation notice after 2 Country skips");
+        // Remaining unplayed tail (> currentQueueIndex) must contain ZERO Country tracks and ZERO excludedId.
+        for (int i = backend.currentQueueIndex() + 1; i < backend.queueModel()->rowCount(); ++i) {
+            const QModelIndex idx = backend.queueModel()->index(i, 0);
+            const qint64 tid = backend.queueModel()->data(idx, QueueListModel::TrackIdRole).toLongLong();
+            QVERIFY(tid != excludedId);
+            QVERIFY2(genreById.value(tid) != "Country", "Unplayed tail still contained skipped genre Country");
+        }
+
+        // 6. Clearing queue clears activeMixId and activeMixAdaptation.
+        backend.clearQueue();
+        QVERIFY(backend.activeMixId().isEmpty());
+        QVERIFY(backend.activeMixAdaptation().isEmpty());
     }
 
 };
