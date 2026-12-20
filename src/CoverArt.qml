@@ -22,7 +22,7 @@ Rectangle {
 
     Icon {
         anchors.centerIn: parent
-        visible: coverImage.status !== Image.Ready
+        visible: root.artworkUrl === "" || coverImage.status === Image.Error || coverImage.status === Image.Null
         name: "music"
         size: root.glyphSize
         color: root.accentColor !== "" ? root.accentColor : root.fallbackAccent

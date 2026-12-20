@@ -5072,6 +5072,7 @@ ApplicationWindow {
                     }
                 }
                 visible: !win.fullscreenVisualizer
+                z: 10
                 Layout.fillWidth: true
                 Layout.preferredHeight: 92
                 clip: true
