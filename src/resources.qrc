@@ -5,6 +5,7 @@
         <file alias="EqualizerPanel.qml">EqualizerPanel.qml</file>
         <file alias="Icon.qml">Icon.qml</file>
         <file alias="HomeView.qml">HomeView.qml</file>
+        <file alias="DuplicateReviewDialog.qml">DuplicateReviewDialog.qml</file>
         <file alias="HideTrackDialog.qml">HideTrackDialog.qml</file>
         <file alias="HiddenTracksDialog.qml">HiddenTracksDialog.qml</file>
         <file alias="ImportProgressCard.qml">ImportProgressCard.qml</file>

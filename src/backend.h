@@ -10,6 +10,7 @@
 #include <QVariantMap>
 #include <QVector>
 
+#include <atomic>
 #include <memory>
 #include <random>
 
@@ -118,6 +119,11 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList hiddenTracks READ hiddenTracks NOTIFY hiddenTracksChanged)
     Q_PROPERTY(int hiddenTrackCount READ hiddenTrackCount NOTIFY hiddenTracksChanged)
     Q_PROPERTY(bool exclusionsBusy READ exclusionsBusy NOTIFY exclusionsBusyChanged)
+    Q_PROPERTY(QVariantList duplicateGroups READ duplicateGroups NOTIFY duplicateReviewChanged)
+    Q_PROPERTY(QString duplicateReviewState READ duplicateReviewState NOTIFY duplicateReviewChanged)
+    Q_PROPERTY(bool verifyingDuplicates READ verifyingDuplicates NOTIFY duplicateVerificationChanged)
+    Q_PROPERTY(int duplicateVerifyProgressCurrent READ duplicateVerifyProgressCurrent NOTIFY duplicateVerificationChanged)
+    Q_PROPERTY(int duplicateVerifyProgressTotal READ duplicateVerifyProgressTotal NOTIFY duplicateVerificationChanged)
     Q_PROPERTY(qint64 activeSourceId READ activeSourceId NOTIFY libraryChanged)
     Q_PROPERTY(QString activeSourceName READ activeSourceName NOTIFY libraryChanged)
     Q_PROPERTY(bool scanning READ scanning NOTIFY busyChanged)
@@ -321,9 +327,19 @@ public:
     bool exclusionsBusy() const;
     Q_INVOKABLE QVariantMap hideTrackPreview(qint64 trackId) const;
     Q_INVOKABLE bool hideTrackFromLibrary(qint64 trackId);
+    Q_INVOKABLE bool hideTracksFromLibrary(const QVariantList &trackIds);
     Q_INVOKABLE bool restoreHiddenTrack(qint64 trackId);
     Q_INVOKABLE void refreshHiddenTracks();
     Q_INVOKABLE bool isTrackHidden(qint64 trackId) const { return m_hiddenIds.contains(trackId); }
+    QVariantList duplicateGroups() const { return m_duplicateGroups; }
+    QString duplicateReviewState() const { return m_duplicateReviewState; }
+    bool verifyingDuplicates() const { return m_verifyingDuplicates; }
+    int duplicateVerifyProgressCurrent() const { return m_duplicateVerifyProgressCurrent; }
+    int duplicateVerifyProgressTotal() const { return m_duplicateVerifyProgressTotal; }
+    Q_INVOKABLE void loadDuplicateReview();
+    Q_INVOKABLE void verifyDuplicateGroup(int groupIndex);
+    Q_INVOKABLE void verifyAllDuplicates();
+    Q_INVOKABLE void cancelDuplicateVerification();
     Q_INVOKABLE void loadListeningStats(const QString &range = QStringLiteral("all"));
     Q_INVOKABLE bool saveTrackTags(qint64 trackId, const QString &title, const QString &artist,
                                    const QString &albumArtist, const QString &album, const QString &genre,
@@ -436,6 +452,8 @@ signals:
     void albumGroupingApprovalChanged();
     void hiddenTracksChanged();
     void exclusionsBusyChanged();
+    void duplicateReviewChanged();
+    void duplicateVerificationChanged();
     void playbackChanged();
     void playbackFavoriteChanged();
     void positionChanged();
@@ -463,6 +481,7 @@ private:
     void reloadPlaylistsOnly();
     void reloadHiddenTracks();
     QString exclusionsBusyReason() const;
+    void startDuplicateVerification(const QVector<int> &groupIndices);
     void loadLyricsForCurrentTrack(bool allowAutoFetch = false);
     void notifyCurrentTrack();
     void executeSearch();
@@ -573,6 +592,17 @@ private:
     QSet<qint64> m_favoriteIds;
     QSet<qint64> m_hiddenIds;
     QVariantList m_hiddenTracks;
+    QFutureWatcher<QVariantMap> m_duplicateReviewWatcher;
+    QVariantList m_duplicateGroups;
+    QString m_duplicateReviewState = QStringLiteral("idle");
+    quint64 m_duplicateReviewGeneration = 0;
+    quint64 m_duplicateReviewJobGeneration = 0;
+    QFutureWatcher<QVariantMap> m_duplicateVerifyWatcher;
+    std::shared_ptr<std::atomic<bool>> m_duplicateVerifyCancel;
+    quint64 m_duplicateVerifyJobGeneration = 0;
+    bool m_verifyingDuplicates = false;
+    int m_duplicateVerifyProgressCurrent = 0;
+    int m_duplicateVerifyProgressTotal = 0;
     int m_totalTrackCount = 0;
     QString m_trackSortBy = QStringLiteral("title");
     bool m_trackSortAscending = true;

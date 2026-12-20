@@ -48,6 +48,7 @@ public:
 
     // Reversible library exclusions (path-based, never modifies audio files)
     bool excludeTrack(qint64 trackId, QString *error = nullptr);
+    bool excludeTracks(const QVector<qint64> &trackIds, QString *error = nullptr);
     bool restoreExcludedTrack(qint64 trackId, QString *error = nullptr);
     QSet<qint64> excludedTrackIds() const;
     QVector<ExcludedTrack> excludedTracks() const;
@@ -112,6 +113,7 @@ public:
                                              qint64 nowSeconds = -1, const QTimeZone &zone = QTimeZone()) const;
     QVector<Album> homeRecommendationAlbums(bool favorites, int limit = 24, QString *error = nullptr, bool suggestions = false) const;
     QVector<Track> duplicateTracks() const;
+    QHash<qint64, int> playlistCountsByTrack() const;
     ListeningStats listeningStats(int days = 0) const;
     QVariantMap listeningMilestones(QString *error = nullptr, qint64 checkpointId = 0) const;
     QVariantMap homePreferences() const;

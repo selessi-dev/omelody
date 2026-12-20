@@ -1,6 +1,7 @@
 #include "backend.h"
 #include "playbackoutcome.h"
 
+#include <QCryptographicHash>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
@@ -103,6 +104,49 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
             m_albumGroupingSuggestionsState = QStringLiteral("stale");
             emit albumGroupingSuggestionsChanged();
         }
+        ++m_duplicateReviewGeneration;
+        if (m_duplicateVerifyCancel)
+            m_duplicateVerifyCancel->store(true);
+        if (m_duplicateReviewState != QStringLiteral("idle")
+            && m_duplicateReviewState != QStringLiteral("loading")) {
+            m_duplicateGroups.clear();
+            m_duplicateReviewState = QStringLiteral("stale");
+            emit duplicateReviewChanged();
+        }
+    });
+    connect(&m_duplicateReviewWatcher, &QFutureWatcher<QVariantMap>::finished, this, [this] {
+        const QVariantMap result = m_duplicateReviewWatcher.result();
+        if (m_duplicateReviewJobGeneration != m_duplicateReviewGeneration) {
+            m_duplicateGroups.clear();
+            m_duplicateReviewState = QStringLiteral("stale");
+        } else if (result.contains(QStringLiteral("error"))) {
+            m_duplicateGroups.clear();
+            m_duplicateReviewState = QStringLiteral("error");
+            setError(tr("Could not load duplicate candidates: %1").arg(result.value(QStringLiteral("error")).toString()));
+        } else {
+            m_duplicateGroups = result.value(QStringLiteral("groups")).toList();
+            m_duplicateReviewState = QStringLiteral("ready");
+        }
+        emit duplicateReviewChanged();
+    });
+    connect(&m_duplicateVerifyWatcher, &QFutureWatcher<QVariantMap>::finished, this, [this] {
+        m_verifyingDuplicates = false;
+        const QVariantMap result = m_duplicateVerifyWatcher.result();
+        const bool canceled = result.value(QStringLiteral("canceled")).toBool();
+        if (!canceled && m_duplicateVerifyJobGeneration == m_duplicateReviewGeneration
+            && m_duplicateReviewState == QStringLiteral("ready")) {
+            const QVariantMap updates = result.value(QStringLiteral("groups")).toMap();
+            for (auto it = updates.constBegin(); it != updates.constEnd(); ++it) {
+                bool ok = false;
+                const int idx = it.key().toInt(&ok);
+                if (ok && idx >= 0 && idx < m_duplicateGroups.size())
+                    m_duplicateGroups[idx] = it.value();
+            }
+            emit duplicateReviewChanged();
+        }
+        m_duplicateVerifyProgressCurrent = 0;
+        m_duplicateVerifyProgressTotal = 0;
+        emit duplicateVerificationChanged();
     });
     connect(&m_albumGroupingSuggestionsWatcher, &QFutureWatcher<QVariantMap>::finished, this, [this] {
         const QVariantMap result = m_albumGroupingSuggestionsWatcher.result();
@@ -603,6 +647,12 @@ Backend::~Backend() {
     disconnect(&m_albumGroupingApprovalWatcher, nullptr, this, nullptr);
     m_albumGroupingSuggestionsWatcher.waitForFinished();
     m_albumGroupingApprovalWatcher.waitForFinished();
+    if (m_duplicateVerifyCancel)
+        m_duplicateVerifyCancel->store(true);
+    disconnect(&m_duplicateReviewWatcher, nullptr, this, nullptr);
+    disconnect(&m_duplicateVerifyWatcher, nullptr, this, nullptr);
+    m_duplicateReviewWatcher.waitForFinished();
+    m_duplicateVerifyWatcher.waitForFinished();
     disconnect(&m_homeRecommendationsWatcher, nullptr, this, nullptr);
     m_homeRecommendationsWatcher.waitForFinished();
     flushListeningTime();
@@ -1125,6 +1175,340 @@ bool Backend::hideTrackFromLibrary(qint64 trackId) {
     clearError();
     setStatus(tr("Track hidden from library."));
     return true;
+}
+
+bool Backend::hideTracksFromLibrary(const QVariantList &trackIds) {
+    const QString busyReason = exclusionsBusyReason();
+    if (!busyReason.isEmpty()) {
+        setError(busyReason);
+        return false;
+    }
+    if (trackIds.isEmpty() || trackIds.size() > 500) {
+        setError(tr("Select between 1 and 500 tracks."));
+        return false;
+    }
+    QVector<qint64> ids;
+    ids.reserve(trackIds.size());
+    QSet<qint64> seen;
+    for (const QVariant &value : trackIds) {
+        bool ok = false;
+        const qint64 id = value.toLongLong(&ok);
+        bool numberOk = false;
+        const double number = value.toDouble(&numberOk);
+        if (!ok || !numberOk || id <= 0 || number != static_cast<double>(id)
+            || number > 9007199254740991.0 || seen.contains(id)) {
+            setError(tr("The selection contains invalid or duplicate tracks."));
+            return false;
+        }
+        seen.insert(id);
+        ids.append(id);
+    }
+    QString err;
+    if (!m_database.excludeTracks(ids, &err)) {
+        setError(err);
+        return false;
+    }
+    if (!m_selectedAlbumTitle.isEmpty() && m_database.albumTracks(m_selectedAlbumTitle, m_selectedAlbumArtist).isEmpty())
+        closeAlbum();
+    if (!m_selectedArtistName.isEmpty() && m_database.artistTracks(m_selectedArtistName).isEmpty()
+        && m_database.artistAlbums(m_selectedArtistName).isEmpty())
+        closeArtist();
+    reloadLibrary();
+    clearError();
+    setStatus(tr("Hidden %Ln tracks from library.", "", static_cast<int>(ids.size())));
+    return true;
+}
+
+void Backend::loadDuplicateReview() {
+    if (m_duplicateReviewWatcher.isRunning())
+        return;
+    cancelDuplicateVerification();
+    const QString path = m_database.path();
+    if (path.isEmpty()) {
+        m_duplicateGroups.clear();
+        m_duplicateReviewState = QStringLiteral("error");
+        setError(tr("Could not load duplicate candidates: %1").arg(tr("No database connection")));
+        emit duplicateReviewChanged();
+        return;
+    }
+    m_duplicateGroups.clear();
+    m_duplicateReviewState = QStringLiteral("loading");
+    m_duplicateReviewJobGeneration = m_duplicateReviewGeneration;
+    emit duplicateReviewChanged();
+
+    m_duplicateReviewWatcher.setFuture(QtConcurrent::run([path]() -> QVariantMap {
+        Database database;
+        QString error;
+        if (!database.openReadOnly(path, &error) || !database.beginReadSnapshot(&error))
+            return {{QStringLiteral("error"), error}};
+        const QVector<Track> candidates = database.duplicateTracks();
+        const QSet<qint64> favorites = database.favoriteTrackIds();
+        const QHash<qint64, int> playlistCounts = database.playlistCountsByTrack();
+
+        auto isLossless = [](const QString &codec) {
+            const QString c = codec.trimmed().toLower();
+            return c == QLatin1String("flac") || c == QLatin1String("alac") || c == QLatin1String("wav")
+                || c == QLatin1String("aiff") || c == QLatin1String("ape") || c == QLatin1String("wv");
+        };
+
+        struct GroupBucket {
+            QString key;
+            QString title;
+            QString artist;
+            QVector<Track> tracks;
+        };
+        QVector<GroupBucket> buckets;
+        QHash<QString, int> indexByKey;
+        for (const Track &t : candidates) {
+            const QString key = t.title.toLower() + QChar(0x1f) + t.artist.toLower();
+            auto it = indexByKey.find(key);
+            if (it == indexByKey.end()) {
+                if (buckets.size() >= 200)
+                    continue;
+                indexByKey.insert(key, static_cast<int>(buckets.size()));
+                buckets.append({key, t.title, t.artist, {t}});
+            } else {
+                buckets[it.value()].tracks.append(t);
+            }
+        }
+
+        QVariantList groups;
+        groups.reserve(buckets.size());
+        for (const GroupBucket &bucket : buckets) {
+            if (bucket.tracks.size() < 2)
+                continue;
+            // Pick a transparent suggested copy to keep.
+            int bestIdx = 0;
+            for (int i = 1; i < bucket.tracks.size(); ++i) {
+                const Track &cur = bucket.tracks[i];
+                const Track &best = bucket.tracks[bestIdx];
+                const bool curLossless = isLossless(cur.codec);
+                const bool bestLossless = isLossless(best.codec);
+                bool better = false;
+                if (curLossless != bestLossless)
+                    better = curLossless;
+                else if (cur.bitrate != best.bitrate)
+                    better = cur.bitrate > best.bitrate;
+                else if (cur.sampleRate != best.sampleRate)
+                    better = cur.sampleRate > best.sampleRate;
+                else if (cur.fileSize != best.fileSize)
+                    better = cur.fileSize > best.fileSize;
+                else if (cur.playCount != best.playCount)
+                    better = cur.playCount > best.playCount;
+                else
+                    better = cur.id < best.id;
+                if (better)
+                    bestIdx = i;
+            }
+            const Track &best = bucket.tracks[bestIdx];
+            QString reasonKey = QStringLiteral("earliest");
+            for (int i = 0; i < bucket.tracks.size(); ++i) {
+                if (i == bestIdx)
+                    continue;
+                const Track &other = bucket.tracks[i];
+                if (isLossless(best.codec) && !isLossless(other.codec)) {
+                    reasonKey = QStringLiteral("lossless");
+                    break;
+                }
+                if (best.bitrate > other.bitrate && reasonKey == QLatin1String("earliest"))
+                    reasonKey = QStringLiteral("bitrate");
+                else if (best.sampleRate > other.sampleRate && reasonKey == QLatin1String("earliest"))
+                    reasonKey = QStringLiteral("sample_rate");
+                else if (best.fileSize > other.fileSize && reasonKey == QLatin1String("earliest"))
+                    reasonKey = QStringLiteral("file_size");
+                else if (best.playCount > other.playCount && reasonKey == QLatin1String("earliest"))
+                    reasonKey = QStringLiteral("plays");
+            }
+
+            QVariantList trackRows;
+            trackRows.reserve(bucket.tracks.size());
+            for (const Track &t : bucket.tracks) {
+                trackRows.append(QVariantMap{
+                    {QStringLiteral("trackId"), t.id},
+                    {QStringLiteral("title"), t.title},
+                    {QStringLiteral("artist"), t.artist},
+                    {QStringLiteral("album"), t.album},
+                    {QStringLiteral("durationSeconds"), t.durationSeconds},
+                    {QStringLiteral("codec"), t.codec},
+                    {QStringLiteral("bitrate"), t.bitrate},
+                    {QStringLiteral("sampleRate"), t.sampleRate},
+                    {QStringLiteral("fileSize"), t.fileSize},
+                    {QStringLiteral("playCount"), t.playCount},
+                    {QStringLiteral("favorite"), favorites.contains(t.id)},
+                    {QStringLiteral("playlistCount"), playlistCounts.value(t.id, 0)},
+                    {QStringLiteral("path"), t.path},
+                    {QStringLiteral("verificationStatus"), QStringLiteral("unverified")},
+                    {QStringLiteral("hashGroup"), QString()},
+                });
+            }
+            groups.append(QVariantMap{
+                {QStringLiteral("groupKey"), bucket.key},
+                {QStringLiteral("title"), bucket.title},
+                {QStringLiteral("artist"), bucket.artist},
+                {QStringLiteral("suggestedKeepId"), best.id},
+                {QStringLiteral("suggestedReasonKey"), reasonKey},
+                {QStringLiteral("verificationState"), QStringLiteral("unverified")},
+                {QStringLiteral("tracks"), trackRows},
+            });
+        }
+        return {{QStringLiteral("groups"), groups}};
+    }));
+}
+
+void Backend::verifyDuplicateGroup(int groupIndex) {
+    if (groupIndex < 0 || groupIndex >= m_duplicateGroups.size())
+        return;
+    startDuplicateVerification({groupIndex});
+}
+
+void Backend::verifyAllDuplicates() {
+    QVector<int> indices;
+    indices.reserve(m_duplicateGroups.size());
+    for (int i = 0; i < m_duplicateGroups.size(); ++i)
+        indices.append(i);
+    startDuplicateVerification(indices);
+}
+
+void Backend::startDuplicateVerification(const QVector<int> &groupIndices) {
+    if (m_verifyingDuplicates || m_duplicateReviewState != QStringLiteral("ready") || groupIndices.isEmpty())
+        return;
+    QVector<QPair<int, QVariantMap>> snapshot;
+    int totalTracks = 0;
+    for (int idx : groupIndices) {
+        if (idx >= 0 && idx < m_duplicateGroups.size()) {
+            const QVariantMap group = m_duplicateGroups[idx].toMap();
+            totalTracks += static_cast<int>(group.value(QStringLiteral("tracks")).toList().size());
+            snapshot.append({idx, group});
+        }
+    }
+    if (snapshot.isEmpty())
+        return;
+
+    m_duplicateVerifyCancel = std::make_shared<std::atomic<bool>>(false);
+    auto cancelFlag = m_duplicateVerifyCancel;
+    m_duplicateVerifyJobGeneration = m_duplicateReviewGeneration;
+    m_verifyingDuplicates = true;
+    m_duplicateVerifyProgressCurrent = 0;
+    m_duplicateVerifyProgressTotal = totalTracks;
+    emit duplicateVerificationChanged();
+
+    m_duplicateVerifyWatcher.setFuture(QtConcurrent::run([this, snapshot, cancelFlag]() -> QVariantMap {
+        QVariantMap updatedGroups;
+        int processed = 0;
+        for (const auto &pair : snapshot) {
+            if (cancelFlag->load())
+                return {{QStringLiteral("canceled"), true}};
+            QVariantMap group = pair.second;
+            QVariantList tracks = group.value(QStringLiteral("tracks")).toList();
+
+            // Fast path: compare actual on-disk file sizes before reading any bytes.
+            QVector<qint64> sizes(tracks.size(), -1);
+            QHash<qint64, int> sizeFreq;
+            for (int i = 0; i < tracks.size(); ++i) {
+                const QString path = tracks[i].toMap().value(QStringLiteral("path")).toString();
+                const QFileInfo fi(path);
+                if (fi.isFile() && fi.isReadable()) {
+                    sizes[i] = fi.size();
+                    sizeFreq[sizes[i]] += 1;
+                }
+            }
+
+            QVector<QByteArray> hashes(tracks.size());
+            QHash<QByteArray, int> hashFreq;
+            bool hadMissing = false;
+            for (int i = 0; i < tracks.size(); ++i) {
+                if (cancelFlag->load())
+                    return {{QStringLiteral("canceled"), true}};
+                QVariantMap row = tracks[i].toMap();
+                if (sizes[i] < 0) {
+                    row[QStringLiteral("verificationStatus")] = QStringLiteral("missing");
+                    row[QStringLiteral("hashGroup")] = QString();
+                    hadMissing = true;
+                } else if (sizeFreq.value(sizes[i]) < 2) {
+                    // Unique size within this group: guaranteed non-identical with zero reads.
+                    row[QStringLiteral("verificationStatus")] = QStringLiteral("different");
+                    row[QStringLiteral("hashGroup")] = QString();
+                    row[QStringLiteral("fileSize")] = sizes[i];
+                } else {
+                    QFile file(row.value(QStringLiteral("path")).toString());
+                    if (!file.open(QIODevice::ReadOnly)) {
+                        row[QStringLiteral("verificationStatus")] = QStringLiteral("missing");
+                        row[QStringLiteral("hashGroup")] = QString();
+                        hadMissing = true;
+                    } else {
+                        QCryptographicHash hasher(QCryptographicHash::Sha256);
+                        char buffer[65536];
+                        qint64 n = 0;
+                        bool readError = false;
+                        while ((n = file.read(buffer, sizeof(buffer))) > 0) {
+                            if (cancelFlag->load())
+                                return {{QStringLiteral("canceled"), true}};
+                            hasher.addData(QByteArrayView(buffer, n));
+                        }
+                        if (n < 0)
+                            readError = true;
+                        if (readError) {
+                            row[QStringLiteral("verificationStatus")] = QStringLiteral("missing");
+                            row[QStringLiteral("hashGroup")] = QString();
+                            hadMissing = true;
+                        } else {
+                            hashes[i] = hasher.result();
+                            hashFreq[hashes[i]] += 1;
+                            row[QStringLiteral("fileSize")] = sizes[i];
+                        }
+                    }
+                }
+                tracks[i] = row;
+                ++processed;
+                const int p = processed;
+                QMetaObject::invokeMethod(this, [this, p] {
+                    if (m_verifyingDuplicates) {
+                        m_duplicateVerifyProgressCurrent = p;
+                        emit duplicateVerificationChanged();
+                    }
+                }, Qt::QueuedConnection);
+            }
+
+            int identicalCount = 0;
+            int readableCount = 0;
+            for (int i = 0; i < tracks.size(); ++i) {
+                QVariantMap row = tracks[i].toMap();
+                if (sizes[i] >= 0 && row.value(QStringLiteral("verificationStatus")).toString() != QLatin1String("missing"))
+                    ++readableCount;
+                if (!hashes[i].isEmpty()) {
+                    if (hashFreq.value(hashes[i]) > 1) {
+                        row[QStringLiteral("verificationStatus")] = QStringLiteral("identical");
+                        row[QStringLiteral("hashGroup")] = QString::fromLatin1(hashes[i].toHex().left(8));
+                        ++identicalCount;
+                    } else {
+                        row[QStringLiteral("verificationStatus")] = QStringLiteral("different");
+                        row[QStringLiteral("hashGroup")] = QString();
+                    }
+                    tracks[i] = row;
+                }
+            }
+
+            QString groupState;
+            if (hadMissing)
+                groupState = QStringLiteral("incomplete");
+            else if (identicalCount == readableCount && readableCount >= 2 && hashFreq.size() == 1)
+                groupState = QStringLiteral("identical");
+            else if (identicalCount >= 2)
+                groupState = QStringLiteral("partial_identical");
+            else
+                groupState = QStringLiteral("different");
+
+            group[QStringLiteral("verificationState")] = groupState;
+            group[QStringLiteral("tracks")] = tracks;
+            updatedGroups.insert(QString::number(pair.first), group);
+        }
+        return {{QStringLiteral("canceled"), false}, {QStringLiteral("groups"), updatedGroups}};
+    }));
+}
+
+void Backend::cancelDuplicateVerification() {
+    if (m_duplicateVerifyCancel)
+        m_duplicateVerifyCancel->store(true);
 }
 
 bool Backend::restoreHiddenTrack(qint64 trackId) {

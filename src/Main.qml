@@ -289,7 +289,7 @@ ApplicationWindow {
                                    || win.onboardingOpen
                                    || newPlaylistDialog.opened || renamePlaylistDialog.opened || youtubeImportDialog.opened || youtubeFailuresDialog.opened
                                    || albumSuggestionsDialog.opened
-                                   || hideTrackDialog.opened || hiddenTracksDialog.opened
+                                   || hideTrackDialog.opened || hiddenTracksDialog.opened || duplicateReviewDialog.opened
                                    || playlistPickerPopup.opened || eqPopup.opened || trackInfoDialog.opened
 
     readonly property int effectivePage: {
@@ -355,12 +355,12 @@ ApplicationWindow {
     }
     Shortcut { sequence: "Left"; enabled: !groupingDialog.opened && !win.typing; onActivated: backend.seekRelative(-5) }
     Shortcut { sequence: "Right"; enabled: !groupingDialog.opened && !win.typing; onActivated: backend.seekRelative(5) }
-    Shortcut { sequence: "Ctrl+Left"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened; onActivated: backend.previousTrack() }
-    Shortcut { sequence: "Ctrl+Right"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened; onActivated: backend.nextTrack() }
-    Shortcut { sequence: "Ctrl+M"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened; onActivated: backend.toggleMute() }
-    Shortcut { sequence: "Ctrl+,"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened; onActivated: { if (!win.miniPlayer) win.toggleSettings() } }
+    Shortcut { sequence: "Ctrl+Left"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened && !duplicateReviewDialog.opened; onActivated: backend.previousTrack() }
+    Shortcut { sequence: "Ctrl+Right"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened && !duplicateReviewDialog.opened; onActivated: backend.nextTrack() }
+    Shortcut { sequence: "Ctrl+M"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened && !duplicateReviewDialog.opened; onActivated: backend.toggleMute() }
+    Shortcut { sequence: "Ctrl+,"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened && !duplicateReviewDialog.opened; onActivated: { if (!win.miniPlayer) win.toggleSettings() } }
     Shortcut { sequence: "S"; enabled: !groupingDialog.opened && !win.typing && !win.miniPlayer && !win.settingsOpen; onActivated: win.toggleStats() }
-    Shortcut { sequence: "Ctrl+F"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened; onActivated: { win.fullscreenVisualizer = false; win.visualizerOpen = false; win.lyricsOpen = false; win.settingsOpen = false; searchField.forceActiveFocus(); searchField.selectAll() } }
+    Shortcut { sequence: "Ctrl+F"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened && !duplicateReviewDialog.opened; onActivated: { win.fullscreenVisualizer = false; win.visualizerOpen = false; win.lyricsOpen = false; win.settingsOpen = false; searchField.forceActiveFocus(); searchField.selectAll() } }
     Shortcut { sequence: "1"; enabled: !groupingDialog.opened && !win.typing && !win.settingsOpen; onActivated: win.selectView(0) }
     Shortcut { sequence: "2"; enabled: !groupingDialog.opened && !win.typing && !win.settingsOpen; onActivated: win.selectView(1) }
     Shortcut { sequence: "3"; enabled: !groupingDialog.opened && !win.typing && !win.settingsOpen; onActivated: win.selectView(2) }
@@ -391,7 +391,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Escape"
-        enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened && !helpPopup.opened && !newPlaylistDialog.opened && !renamePlaylistDialog.opened && !youtubeImportDialog.opened && !youtubeFailuresDialog.opened
+        enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened && !duplicateReviewDialog.opened && !helpPopup.opened && !newPlaylistDialog.opened && !renamePlaylistDialog.opened && !youtubeImportDialog.opened && !youtubeFailuresDialog.opened
                  && !playlistPickerPopup.opened && !eqPopup.opened && !trackInfoDialog.opened
         onActivated: {
             if (win.onboardingOpen) {
@@ -446,7 +446,10 @@ ApplicationWindow {
                     id: sidebar
                     objectName: "librarySidebar"
                     visible: !win.fullscreenVisualizer
+                    clip: true
                     Layout.preferredWidth: win.sidebarWidth
+                    Layout.minimumWidth: Layout.preferredWidth
+                    Layout.maximumWidth: Layout.preferredWidth
                     Layout.fillHeight: true
                     color: win.panelColor
 
@@ -488,6 +491,7 @@ ApplicationWindow {
                         RowLayout {
                             objectName: "sidebarHeader"
                             Layout.fillWidth: true
+                            Layout.minimumWidth: 0
                             Layout.leftMargin: win.sidebarCollapsed ? 0 : 6
                             Layout.bottomMargin: 18
                             spacing: win.sidebarCollapsed ? 0 : 10
@@ -562,6 +566,7 @@ ApplicationWindow {
                                 readonly property bool active: win.currentView === modelData.idx && !win.visualizerOpen && !win.lyricsOpen && !win.settingsOpen
 
                                 Layout.fillWidth: true
+                                Layout.minimumWidth: 0
                                 Layout.preferredHeight: 36
                                 radius: 8
                                 border.width: activeFocus ? 1 : 0
@@ -622,16 +627,18 @@ ApplicationWindow {
 
                                 RowLayout {
                                     anchors.fill: parent
-                                    anchors.leftMargin: 12
-                                    anchors.rightMargin: 10
-                                    spacing: 11
+                                    anchors.leftMargin: win.sidebarCollapsed ? 0 : 12
+                                    anchors.rightMargin: win.sidebarCollapsed ? 0 : 10
+                                    spacing: win.sidebarCollapsed ? 0 : 11
 
+                                    Item { visible: win.sidebarCollapsed; Layout.fillWidth: true }
                                     Icon {
                                         name: navItem.modelData.icon
                                         size: 17
                                         strokeWidth: navItem.active ? 2.1 : 1.75
                                         color: navItem.active ? win.appAccent : win.mutedColor
                                     }
+                                    Item { visible: win.sidebarCollapsed; Layout.fillWidth: true }
                                     Label {
                                         visible: !win.sidebarCollapsed
                                         Layout.fillWidth: true
@@ -853,6 +860,7 @@ ApplicationWindow {
 
                         GridLayout {
                             Layout.fillWidth: true
+                            Layout.minimumWidth: 0
                             columns: win.sidebarCollapsed ? 1 : 3
                             columnSpacing: 6
                             rowSpacing: 6
@@ -860,6 +868,7 @@ ApplicationWindow {
                             SleekButton {
                                 id: addFolderSidebarBtn
                                 Layout.fillWidth: true
+                                Layout.minimumWidth: 0
                                 variant: "subtle"
                                 iconName: "folder-plus"
                                 iconSize: 14
@@ -882,6 +891,8 @@ ApplicationWindow {
                             SleekButton {
                                 id: statsFooterBtn
                                 objectName: "statsBtn"
+                                Layout.fillWidth: win.sidebarCollapsed
+                                Layout.minimumWidth: 0
                                 variant: "subtle"
                                 active: win.statsOpen
                                 iconName: "chart"
@@ -902,6 +913,8 @@ ApplicationWindow {
                             SleekButton {
                                 id: settingsFooterBtn
                                 objectName: "settingsBtn"
+                                Layout.fillWidth: win.sidebarCollapsed
+                                Layout.minimumWidth: 0
                                 variant: "subtle"
                                 active: win.settingsOpen
                                 iconName: "settings"
@@ -1564,6 +1577,21 @@ ApplicationWindow {
                                                 reducedMotion: backend.reducedMotion
                                                 onClicked: backend.closeSourceFolder()
                                             }
+                                        }
+
+                                        SleekButton {
+                                            objectName: "reviewDuplicatesButton"
+                                            variant: "pill"
+                                            text: qsTr("Review duplicates")
+                                            implicitHeight: 28
+                                            fontSize: 11
+                                            horizontalPadding: 11
+                                            accentColor: win.appAccent
+                                            accentForeground: win.appAccentForeground
+                                            foregroundColor: win.appForeground
+                                            mutedColor: win.mutedColor
+                                            reducedMotion: backend.reducedMotion
+                                            onClicked: duplicateReviewDialog.openReview()
                                         }
 
                                         SleekButton {
@@ -6412,6 +6440,16 @@ ApplicationWindow {
 
     HiddenTracksDialog {
         id: hiddenTracksDialog
+        panelColor: win.panelColor
+        surfaceColor: win.surfaceColor
+        borderColor: win.borderColor
+        appForeground: win.appForeground
+        appAccent: win.appAccent
+        mutedColor: win.mutedColor
+    }
+
+    DuplicateReviewDialog {
+        id: duplicateReviewDialog
         panelColor: win.panelColor
         surfaceColor: win.surfaceColor
         borderColor: win.borderColor

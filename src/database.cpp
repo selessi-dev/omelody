@@ -996,6 +996,10 @@ bool isCanonicalReadableFile(const QString &path) {
 } // namespace
 
 bool Database::excludeTrack(qint64 trackId, QString *error) {
+    return excludeTracks({trackId}, error);
+}
+
+bool Database::excludeTracks(const QVector<qint64> &trackIds, QString *error) {
     QMutexLocker lock(&m_mutex);
     if (error)
         error->clear();
@@ -1004,44 +1008,56 @@ bool Database::excludeTrack(qint64 trackId, QString *error) {
             *error = QStringLiteral("No database connection");
         return false;
     }
-    if (trackId <= 0) {
+    if (trackIds.isEmpty()) {
         if (error)
-            *error = QStringLiteral("Track not found");
+            *error = QStringLiteral("No tracks selected");
         return false;
+    }
+    QSet<qint64> seen;
+    for (qint64 trackId : trackIds) {
+        if (trackId <= 0) {
+            if (error)
+                *error = QStringLiteral("Track not found");
+            return false;
+        }
+        if (seen.contains(trackId)) {
+            if (error)
+                *error = QStringLiteral("Duplicate track in selection");
+            return false;
+        }
+        seen.insert(trackId);
     }
     if (!exec("BEGIN IMMEDIATE;", error))
         return false;
     Stmt insert(m_db, "INSERT INTO library_exclusions(path) "
                       "SELECT path FROM tracks WHERE id = ?1 "
                       "ON CONFLICT(path) DO NOTHING");
-    if (!insert.valid()) {
-        if (error)
-            *error = QString::fromUtf8(sqlite3_errmsg(m_db));
-        exec("ROLLBACK;");
-        return false;
-    }
-    insert.bindInt64(1, trackId);
-    if (insert.step() != SQLITE_DONE) {
-        if (error)
-            *error = QString::fromUtf8(sqlite3_errmsg(m_db));
-        exec("ROLLBACK;");
-        return false;
-    }
-    // An already-excluded track is a successful no-op, but an unknown ID
-    // must not be reported as a successful hide.
     Stmt check(m_db, "SELECT 1 FROM tracks t JOIN library_exclusions e ON e.path = t.path WHERE t.id = ?1");
-    if (!check.valid()) {
+    if (!insert.valid() || !check.valid()) {
         if (error)
             *error = QString::fromUtf8(sqlite3_errmsg(m_db));
         exec("ROLLBACK;");
         return false;
     }
-    check.bindInt64(1, trackId);
-    if (check.step() != SQLITE_ROW) {
-        if (error)
-            *error = QStringLiteral("Track not found");
-        exec("ROLLBACK;");
-        return false;
+    for (qint64 trackId : trackIds) {
+        insert.reset();
+        insert.bindInt64(1, trackId);
+        if (insert.step() != SQLITE_DONE) {
+            if (error)
+                *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+            exec("ROLLBACK;");
+            return false;
+        }
+        // An already-excluded track is a successful no-op, but an unknown ID
+        // must fail the entire transaction so no partial writes occur.
+        check.reset();
+        check.bindInt64(1, trackId);
+        if (check.step() != SQLITE_ROW) {
+            if (error)
+                *error = QStringLiteral("Track not found");
+            exec("ROLLBACK;");
+            return false;
+        }
     }
     if (!exec("COMMIT;", error)) {
         exec("ROLLBACK;");
@@ -2616,7 +2632,7 @@ QVector<Track> Database::duplicateTracks() const {
     if (!m_db)
         return out;
     const QByteArray sql =
-        QByteArray("SELECT ") + kTrackColumns
+        QByteArray("SELECT ") + kTrackColumns + ", file_size"
         + " FROM tracks WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path)"
           " AND (lower(title), lower(COALESCE(artist, ''))) IN ("
           "  SELECT lower(title), lower(COALESCE(artist, '')) FROM tracks "
@@ -2624,9 +2640,23 @@ QVector<Track> Database::duplicateTracks() const {
           "  GROUP BY lower(title), lower(COALESCE(artist, '')) HAVING COUNT(*) > 1"
           ") ORDER BY lower(title), lower(COALESCE(artist, '')), bitrate DESC, id";
     Stmt s(m_db, sql.constData());
-    while (s.valid() && s.step() == SQLITE_ROW)
-        out.append(readTrack(s));
+    while (s.valid() && s.step() == SQLITE_ROW) {
+        Track t = readTrack(s);
+        t.fileSize = s.colInt64(18);
+        out.append(std::move(t));
+    }
     return out;
+}
+
+QHash<qint64, int> Database::playlistCountsByTrack() const {
+    QMutexLocker lock(&m_mutex);
+    QHash<qint64, int> counts;
+    if (!m_db)
+        return counts;
+    Stmt s(m_db, "SELECT track_id, COUNT(DISTINCT playlist_id) FROM playlist_tracks GROUP BY track_id");
+    while (s.valid() && s.step() == SQLITE_ROW)
+        counts.insert(s.colInt64(0), s.colInt(1));
+    return counts;
 }
 
 StoredQueue Database::loadQueue() const {

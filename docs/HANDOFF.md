@@ -4,66 +4,53 @@ This is a stopping-point guide for the next contributor or agent, not a request
 to begin a particular feature without the user's input. Start with the
 [product vision](VISION.md) and [prioritized roadmap](../ROADMAP.md).
 
-## Active work: library-only hiding (ready for in-app testing)
+## Active work: duplicate review & sidebar hover fix (ready for in-app testing)
 
-The reversible single-track library-hiding slice on
-`feat/library-track-exclusions` (based on `ba1f574`) is implemented, tested,
-and installed to `~/.local` for in-app review. **Do not merge or push without
-user authorization.**
+`feat/library-track-exclusions` (`662a051`) has been merged and pushed to
+`origin/main`. Current work is on `feat/library-duplicate-review` (branched
+from `662a051`), tested and installed to `~/.local` for in-app review.
+**Do not merge or push `feat/library-duplicate-review` without user
+authorization.**
 
-Read [library exclusions](LIBRARY_EXCLUSIONS.md) for the agreed user-facing
-contract and design constraints. This first slice covers single-track hide and
-restore only (never modifying audio files, never interrupting imports, and not
-covering bulk removal, duplicate verification, Trash, or permanent deletion).
+### What is implemented on `feat/library-duplicate-review`
 
-### What is implemented
+- **Collapsed/narrow sidebar hover overflow fix (`src/Main.qml`)**:
+  - Set `clip: true` and bound `Layout.minimumWidth`/`Layout.maximumWidth` to
+    `Layout.preferredWidth` on `librarySidebar`.
+  - Added `Layout.minimumWidth: 0` on `sidebarHeader`, `navItem`, the footer
+    `GridLayout`, and `addFolderSidebarBtn` so narrow window widths cannot force
+    `ColumnLayout` wider than the sidebar pane and overflow hover backgrounds
+    into the main content area.
+  - Centered collapsed nav icons and aligned collapsed footer buttons cleanly.
+- **Grouped duplicate review, opt-in SHA-256 verification & bulk library-only hide (`src/database.h`, `src/database.cpp`, `src/backend.h`, `src/backend.cpp`, `src/DuplicateReviewDialog.qml`, `src/Main.qml`, `src/i18n/en.json`, `src/i18n/da.json`)**:
+  - Off-UI-thread `loadDuplicateReview()` groups candidate duplicates by
+    case-insensitive `(title, artist)`, surfaces differentiating metadata
+    (album, duration, codec, bitrate, sample rate, file size, play count,
+    Favorites, playlist membership, canonical path), and proposes a transparent
+    keep suggestion (`lossless`, `bitrate`, `sample_rate`, `file_size`, `plays`,
+    or `earliest`) that the user can override per group.
+  - Opt-in, local, cancellable off-UI-thread verification (`verifyDuplicateGroup`,
+    `verifyAllDuplicates`, `cancelDuplicateVerification`) fast-rejects different
+    file sizes with zero disk reads and stream-hashes same-size files with
+    SHA-256, clearly distinguishing byte-identical copies from metadata-only
+    matches and missing files.
+  - Atomic bulk library-only hide (`Database::excludeTracks`,
+    `Backend::hideTracksFromLibrary`) with explicit confirmation, busy guards
+    (never interrupting scans/imports), preserved queue/playback/history, and
+    full restoration via **Hidden tracks**.
+  - Full EN/DA strings and automated tests for sidebar geometry at narrow and
+    collapsed widths, byte-identical vs metadata-only verification, atomic bulk
+    hide, and the full QML review dialog flow.
 
-- **Schema 17 & Database (`src/database.cpp`, `src/database.h`)**:
-  - `library_exclusions` table keyed by canonical `path`, transactional
-    `excludeTrack`/`restoreExcludedTrack`, `excludedTrackIds`, `excludedTracks`
-    (with explicit availability states: `available`, `missing_file`, `no_source`),
-    and `isTrackExcluded`.
-  - Orphan cleanup in `reconcileSource` and `removeSource` protects excluded
-    tracks when no source membership remains. Restoring requires both a
-    readable canonical file and active source membership, keeping the exclusion
-    when unavailable so restoration cannot trigger an unexpected cascade-delete
-    of listening history.
-  - Full read-path exclusion audit completed across library counts/lists,
-    smart filters, duplicates, albums, artists, search, grouping suggestions,
-    source track counts, `homeGenres`, `recentlyPlayedTracks`, `mostPlayedTracks`,
-    `recentlyAddedTracksForPeriod`, `homeRecommendationAlbums`, and every shelf
-    in `src/homerecommendations.cpp` (filtered before grouping and limits).
-  - Aggregate listening metrics (`listeningStats`, `listeningMilestones`) and
-    existing direct track, queue, playlist, and Favorites reads retain access.
-- **Backend & Models (`src/models.h`, `src/models.cpp`, `src/watcher.h`, `src/watcher.cpp`, `src/backend.h`, `src/backend.cpp`)**:
-  - `TrackListModel` exposes an authoritative `HiddenRole` (`hidden`) driven by
-    `library_exclusions` (not inferred from library absence).
-  - `hideTrackPreview`, `hideTrackFromLibrary`, `restoreHiddenTrack`,
-    `refreshHiddenTracks`, and `exclusionsBusy` refuse hide/restore during active
-    or pending scans, filesystem watcher debounce, YouTube imports, or album
-    grouping approval without cancelling them.
-  - Preserves the in-memory queue and active playback; invalidates async Home
-    and grouping snapshots so stale results cannot reintroduce hidden tracks.
-- **UI & i18n (`src/HideTrackDialog.qml`, `src/HiddenTracksDialog.qml`, `src/TrackListView.qml`, `src/TrackContextMenu.qml`, `src/Main.qml`, `src/i18n/en.json`, `src/i18n/da.json`)**:
-  - Single-track confirmation dialog (`HideTrackDialog.qml`) explaining file
-    safety, collection/history preservation, and path-identity limitations.
-  - Dedicated **Hidden tracks** restore panel (`HiddenTracksDialog.qml`)
-    distinguishing available tracks from missing/unreadable files and tracks
-    with no remaining source (disabling Restore when unavailable).
-  - Unambiguous `Hidden from library` badge in existing playlist and Favorites
-    track lists, plus full English and Danish translations and shortcut guards.
+### Previously merged on `main` (`662a051`)
+
+The reversible single-track library-hiding slice is merged on `main`
+(`662a051`). Read [library exclusions](LIBRARY_EXCLUSIONS.md) for the contract.
 
 ### Verification and CI status
 
-- `./bin/build` and `./bin/test` pass 100% (`omelody_tests` + `home_recommendations_tests`),
-  including new database, Home shelf, backend busy-guard/async-snapshot, and
-  full QML dialog/badge/accessibility/i18n tests with zero QML warnings.
-- **Root cause fixed for `windowLoadsScansPlaysAndAnswersTheKeyboard`**:
-  the test previously generated a 1.0-second WAV fixture (`sunrise.wav`) while
-  running ~100 lines of UI and async Home assertions under real-time `fakesink`
-  playback, causing real-time EOS (`stopped`) whenever the runner took >1s.
-  Increased the fixture duration to 15.0 seconds and verified 3 consecutive
-  passing runs.
+- `./bin/build` and `./bin/test` pass 100% (`omelody_tests` + `home_recommendations_tests`)
+  with zero QML warnings.
 
 ### GitHub cost guardrail
 

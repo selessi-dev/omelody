@@ -1668,6 +1668,215 @@ private slots:
         QCoreApplication::removeTranslator(&translator);
     }
 
+    void sidebarHoverStaysInsidePaneAtNarrowAndCollapsedWidths() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.path() + "/data", true /* fakeAudio */, false /* noMpris */);
+        backend.completeOnboarding();
+        backend.setReducedMotion(true);
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        auto *sidebar = item(window->contentItem(), "librarySidebar");
+        QVERIFY(sidebar);
+        QVERIFY(sidebar->clip());
+
+        for (bool collapsed : {false, true}) {
+            window->setProperty("sidebarCollapsed", collapsed);
+            for (int w : {500, 720, 860, 1000}) {
+                window->resize(w, 640);
+                QCoreApplication::processEvents();
+                const qreal expectedWidth = collapsed ? 64.0 : (w < 880 ? 184.0 : 206.0);
+                QTRY_COMPARE(sidebar->width(), expectedWidth);
+                for (int idx : {5, 0, 1, 2, 3, 4}) {
+                    auto *nav = item(window->contentItem(), QString("sidebarNav_%1").arg(idx));
+                    QVERIFY(nav);
+                    const qreal rightEdge = nav->mapToItem(sidebar, QPointF(nav->width(), 0)).x();
+                    QVERIFY2(nav->width() > 0 && rightEdge <= sidebar->width() + 0.5,
+                             qPrintable(QString("collapsed=%1 w=%2 nav=%3 rightEdge=%4 sidebarW=%5")
+                                            .arg(collapsed).arg(w).arg(idx).arg(rightEdge).arg(sidebar->width())));
+                }
+            }
+        }
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void duplicateReviewVerifiesByteIdenticalDistinguishesDifferentAndBulkHidesSafely() {
+        QTemporaryDir dir;
+        QTemporaryDir musicDir;
+        QVERIFY(dir.isValid() && musicDir.isValid());
+        const QString copy1 = musicDir.filePath("same_a.wav");
+        const QString copy2 = musicDir.filePath("same_b.wav");
+        const QString copy3 = musicDir.filePath("same_diff.wav");
+        const QString meta1 = musicDir.filePath("meta_a.wav");
+        const QString meta2 = musicDir.filePath("meta_b.wav");
+        QVERIFY(writeSineWav(copy1, 440.0, 1.0));
+        QVERIFY(QFile::copy(copy1, copy2)); // exact byte-identical copy
+        QVERIFY(writeSineWav(copy3, 660.0, 1.5)); // different size/content
+        QVERIFY(writeSineWav(meta1, 330.0, 1.0));
+        QVERIFY(writeSineWav(meta2, 330.0, 2.0));
+
+        Backend backend(dir.path() + "/data", true /* fakeAudio */, false /* noMpris */);
+        QString err;
+        Track t1, t2, t3, m1, m2;
+        t1.path = QFileInfo(copy1).canonicalFilePath(); t1.title = "Same Song"; t1.artist = "Artist"; t1.codec = "wav"; t1.bitrate = 705; t1.fileSize = QFileInfo(copy1).size();
+        t2.path = QFileInfo(copy2).canonicalFilePath(); t2.title = "same song"; t2.artist = "artist"; t2.codec = "wav"; t2.bitrate = 705; t2.fileSize = QFileInfo(copy2).size();
+        t3.path = QFileInfo(copy3).canonicalFilePath(); t3.title = "Same Song"; t3.artist = "Artist"; t3.codec = "mp3"; t3.bitrate = 128; t3.fileSize = QFileInfo(copy3).size();
+        m1.path = QFileInfo(meta1).canonicalFilePath(); m1.title = "Meta Only"; m1.artist = "Band"; m1.codec = "mp3"; m1.bitrate = 320; m1.fileSize = QFileInfo(meta1).size();
+        m2.path = QFileInfo(meta2).canonicalFilePath(); m2.title = "Meta Only"; m2.artist = "Band"; m2.codec = "mp3"; m2.bitrate = 192; m2.fileSize = QFileInfo(meta2).size();
+        QVERIFY2(backend.database().reconcileSource(musicDir.path(), {t1, t2, t3, m1, m2}, &err).id > 0, qPrintable(err));
+        backend.refreshHiddenTracks();
+
+        const qint64 id1 = backend.database().trackByPath(t1.path).id;
+        const qint64 id2 = backend.database().trackByPath(t2.path).id;
+        const qint64 id3 = backend.database().trackByPath(t3.path).id;
+        const qint64 idM1 = backend.database().trackByPath(m1.path).id;
+
+        // Loading review never hashes automatically.
+        backend.loadDuplicateReview();
+        QTRY_COMPARE_WITH_TIMEOUT(backend.duplicateReviewState(), QString("ready"), 5000);
+        QCOMPARE(backend.duplicateGroups().size(), 2);
+        for (const QVariant &gv : backend.duplicateGroups()) {
+            const QVariantMap g = gv.toMap();
+            QCOMPARE(g.value("verificationState").toString(), QString("unverified"));
+            if (g.value("title").toString() == "Meta Only") {
+                QCOMPARE(g.value("suggestedKeepId").toLongLong(), idM1);
+                QCOMPARE(g.value("suggestedReasonKey").toString(), QString("bitrate"));
+            }
+        }
+
+        // Opt-in verification distinguishes byte-identical copies from different files.
+        backend.verifyAllDuplicates();
+        QTRY_VERIFY_WITH_TIMEOUT(!backend.verifyingDuplicates(), 5000);
+        bool sawPartial = false;
+        bool sawDifferent = false;
+        for (const QVariant &gv : backend.duplicateGroups()) {
+            const QVariantMap g = gv.toMap();
+            if (g.value("title").toString().toLower() == "same song") {
+                QCOMPARE(g.value("verificationState").toString(), QString("partial_identical"));
+                sawPartial = true;
+                int identicalRows = 0;
+                int differentRows = 0;
+                for (const QVariant &tv : g.value("tracks").toList()) {
+                    const QString st = tv.toMap().value("verificationStatus").toString();
+                    if (st == "identical") ++identicalRows;
+                    if (st == "different") ++differentRows;
+                }
+                QCOMPARE(identicalRows, 2);
+                QCOMPARE(differentRows, 1);
+            } else if (g.value("title").toString() == "Meta Only") {
+                QCOMPARE(g.value("verificationState").toString(), QString("different"));
+                sawDifferent = true;
+            }
+        }
+        QVERIFY(sawPartial && sawDifferent);
+
+        // Atomic bulk hide rejects invalid selections without partial writes.
+        QVERIFY(!backend.hideTracksFromLibrary(QVariantList{id2, 999999}));
+        QCOMPARE(backend.hiddenTrackCount(), 0);
+        QVERIFY(!backend.hideTracksFromLibrary(QVariantList{id2, id2}));
+        QCOMPARE(backend.hiddenTrackCount(), 0);
+
+        // Bulk hide hides the two extra copies while leaving files untouched on disk.
+        QVERIFY(backend.hideTracksFromLibrary(QVariantList{id2, id3}));
+        QCOMPARE(backend.hiddenTrackCount(), 2);
+        QCOMPARE(backend.duplicateReviewState(), QString("stale"));
+        QVERIFY(QFileInfo::exists(copy2) && QFileInfo::exists(copy3));
+        QVERIFY(!backend.isTrackHidden(id1));
+
+        // Reloading duplicate review now shows only the remaining group.
+        backend.loadDuplicateReview();
+        QTRY_COMPARE_WITH_TIMEOUT(backend.duplicateReviewState(), QString("ready"), 5000);
+        QCOMPARE(backend.duplicateGroups().size(), 1);
+        QCOMPARE(backend.duplicateGroups().first().toMap().value("title").toString(), QString("Meta Only"));
+    }
+
+    void duplicateReviewDialogUiFlowAndKeepSelection() {
+        QTemporaryDir dir;
+        QTemporaryDir musicDir;
+        QVERIFY(dir.isValid() && musicDir.isValid());
+        const QString copy1 = musicDir.filePath("dup1.wav");
+        const QString copy2 = musicDir.filePath("dup2.wav");
+        QVERIFY(writeSineWav(copy1, 440.0, 1.0));
+        QVERIFY(QFile::copy(copy1, copy2));
+
+        {
+            Database seed;
+            QString err;
+            QVERIFY2(seed.open(dir.filePath("data/omelody.sqlite3"), &err), qPrintable(err));
+            Track t1, t2;
+            t1.path = QFileInfo(copy1).canonicalFilePath(); t1.title = "Twin"; t1.artist = "Duo"; t1.codec = "wav"; t1.fileSize = QFileInfo(copy1).size();
+            t2.path = QFileInfo(copy2).canonicalFilePath(); t2.title = "Twin"; t2.artist = "Duo"; t2.codec = "wav"; t2.fileSize = QFileInfo(copy2).size();
+            QVERIFY2(seed.reconcileSource(musicDir.path(), {t1, t2}, &err).id > 0, qPrintable(err));
+        }
+
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.path() + "/data", true /* fakeAudio */, false /* noMpris */);
+        backend.completeOnboarding();
+        QCOMPARE(backend.totalTrackCount(), 2);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        // Open Review duplicates from All songs toolbar.
+        QVERIFY(QMetaObject::invokeMethod(window, "selectView", Q_ARG(QVariant, QVariant(0))));
+        auto *reviewBtn = item(window->contentItem(), "reviewDuplicatesButton");
+        QVERIFY(reviewBtn && reviewBtn->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(reviewBtn, "click"));
+        auto *dialog = window->findChild<QObject *>("duplicateReviewDialog");
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QTRY_COMPARE(backend.duplicateReviewState(), QString("ready"));
+
+        // Verify files via button and confirm verified byte-identical label.
+        auto *verifyBtn = item(window->contentItem(), "verifyAllDuplicatesButton");
+        QVERIFY(verifyBtn && verifyBtn->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(verifyBtn, "click"));
+        QTRY_VERIFY(!backend.verifyingDuplicates());
+        QTRY_COMPARE(item(window->contentItem(), "duplicateGroupVerification")->property("text").toString(),
+                     QString("Verified byte-identical (SHA-256)"));
+
+        // Open hide confirmation and confirm hiding the other copy.
+        auto *hideOthersBtn = item(window->contentItem(), "hideOthersButton");
+        QVERIFY(hideOthersBtn && hideOthersBtn->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(hideOthersBtn, "click"));
+        QTRY_VERIFY(item(window->contentItem(), "duplicateHideConfirmPane")->isVisible());
+        auto *confirmBtn = item(window->contentItem(), "duplicateHideConfirmButton");
+        QVERIFY(confirmBtn && confirmBtn->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(confirmBtn, "click"));
+        QTRY_COMPARE(backend.hiddenTrackCount(), 1);
+        QTRY_COMPARE(backend.duplicateReviewState(), QString("ready"));
+        QCOMPARE(backend.duplicateGroups().size(), 0);
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
     void databasePersistsSourcesAlbumsPlaylistsAndStableQueueIds() {
         QTemporaryDir dir;
         Database db;
