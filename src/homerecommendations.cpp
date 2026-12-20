@@ -45,7 +45,9 @@ QVector<qint64> onThisDayIds(sqlite3 *db, int limit, qint64 now, QString *error,
     sqlite3_stmt *stmt = nullptr;
     int rc = sqlite3_prepare_v2(db,
         "SELECT t.id, MAX(h.played_at) AS latest FROM play_history h "
-        "JOIN tracks t ON t.id=h.track_id WHERE h.played_at >= ?1 AND h.played_at < ?2 "
+        "JOIN tracks t ON t.id=h.track_id "
+        "WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = t.path) "
+        "AND h.played_at >= ?1 AND h.played_at < ?2 "
         "GROUP BY t.id ORDER BY latest DESC, t.id ASC LIMIT ?3", -1, &stmt, nullptr);
     QSet<qint64> seen;
     // Bound even corrupt or implausibly old history; February 29 has no
@@ -84,8 +86,8 @@ QVector<qint64> dailyMixIds(sqlite3 *db, int limit, qint64 now, QString *error) 
     QVector<qint64> result;
     sqlite3_stmt *stmt = nullptr;
     int rc = sqlite3_prepare_v2(db,
-        "SELECT (SELECT id FROM tracks ORDER BY id LIMIT 1), "
-        "(SELECT id FROM tracks ORDER BY id DESC LIMIT 1)", -1, &stmt, nullptr);
+        "SELECT (SELECT id FROM tracks WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path) ORDER BY id LIMIT 1), "
+        "(SELECT id FROM tracks WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path) ORDER BY id DESC LIMIT 1)", -1, &stmt, nullptr);
     if (rc == SQLITE_OK)
         rc = sqlite3_step(stmt);
     if (rc != SQLITE_ROW) {
@@ -102,7 +104,10 @@ QVector<qint64> dailyMixIds(sqlite3 *db, int limit, qint64 now, QString *error) 
     const quint64 high = quint64(sqlite3_column_int64(stmt, 1)) ^ sign;
     sqlite3_finalize(stmt);
     stmt = nullptr;
-    rc = sqlite3_prepare_v2(db, "SELECT id, artist FROM tracks WHERE id >= ?1 ORDER BY id LIMIT 1",
+    rc = sqlite3_prepare_v2(db,
+                            "SELECT id, artist FROM tracks WHERE id >= ?1 "
+                            "AND NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path) "
+                            "ORDER BY id LIMIT 1",
                             -1, &stmt, nullptr);
     // SplitMix64 has a specified, platform-independent sequence; floor division
     // also gives the correct UTC day for timestamps before the epoch.
@@ -158,8 +163,8 @@ QVector<qint64> underplayedIds(sqlite3 *db, int limit, QString *error) {
     QVector<qint64> result;
     sqlite3_stmt *stmt = nullptr;
     int rc = sqlite3_prepare_v2(db,
-        "SELECT (SELECT id FROM tracks ORDER BY id ASC LIMIT 1), "
-        "(SELECT id FROM tracks ORDER BY id DESC LIMIT 1)", -1, &stmt, nullptr);
+        "SELECT (SELECT id FROM tracks WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path) ORDER BY id ASC LIMIT 1), "
+        "(SELECT id FROM tracks WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path) ORDER BY id DESC LIMIT 1)", -1, &stmt, nullptr);
     if (rc == SQLITE_OK)
         rc = sqlite3_step(stmt);
     if (rc != SQLITE_ROW) {
@@ -179,7 +184,9 @@ QVector<qint64> underplayedIds(sqlite3 *db, int limit, QString *error) {
     sqlite3_finalize(stmt);
     stmt = nullptr;
     rc = sqlite3_prepare_v2(db,
-        "SELECT id, play_count, artist FROM tracks WHERE id >= ?1 ORDER BY id LIMIT 1",
+        "SELECT id, play_count, artist FROM tracks WHERE id >= ?1 "
+        "AND NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path) "
+        "ORDER BY id LIMIT 1",
         -1, &stmt, nullptr);
     QSet<qint64> seen;
     QSet<QString> sampledArtists;
@@ -253,16 +260,19 @@ QVector<qint64> trackIds(sqlite3 *db, Shelf shelf, int limit, qint64 nowSeconds,
     switch (shelf) {
     case Shelf::Favorites:
         sql = "SELECT t.id FROM favorites f JOIN tracks t ON t.id=f.track_id "
+              "WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = t.path) "
               "ORDER BY f.added_at DESC, f.track_id DESC LIMIT ?1";
         break;
     case Shelf::ForgottenFavorites:
         sql = "SELECT t.id FROM tracks t JOIN favorites f ON f.track_id=t.id "
-              "WHERE t.last_played_at IS NOT NULL AND t.last_played_at < ?2 "
+              "WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = t.path) "
+              "AND t.last_played_at IS NOT NULL AND t.last_played_at < ?2 "
               "ORDER BY t.last_played_at ASC, t.id ASC LIMIT ?1";
         break;
     case Shelf::HeavyRotation:
         sql = "SELECT t.id FROM play_history h JOIN tracks t ON t.id=h.track_id "
-              "WHERE h.played_at >= ?2 AND h.played_at <= ?3 "
+              "WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = t.path) "
+              "AND h.played_at >= ?2 AND h.played_at <= ?3 "
               "GROUP BY t.id ORDER BY COUNT(*) DESC, MAX(h.played_at) DESC, t.id ASC LIMIT ?1";
         break;
     case Shelf::Underplayed:

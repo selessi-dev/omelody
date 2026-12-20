@@ -289,10 +289,11 @@ ApplicationWindow {
                                    || win.onboardingOpen
                                    || newPlaylistDialog.opened || renamePlaylistDialog.opened || youtubeImportDialog.opened || youtubeFailuresDialog.opened
                                    || albumSuggestionsDialog.opened
+                                   || hideTrackDialog.opened || hiddenTracksDialog.opened
                                    || playlistPickerPopup.opened || eqPopup.opened || trackInfoDialog.opened
 
     readonly property int effectivePage: {
-        if (backend.totalTrackCount === 0 && !backend.scanning)
+        if (backend.totalTrackCount === 0 && backend.hiddenTrackCount === 0 && !backend.scanning)
             return 0 // Empty welcome state
         if (backend.searchActive)
             return 1 // Live search results
@@ -354,12 +355,12 @@ ApplicationWindow {
     }
     Shortcut { sequence: "Left"; enabled: !groupingDialog.opened && !win.typing; onActivated: backend.seekRelative(-5) }
     Shortcut { sequence: "Right"; enabled: !groupingDialog.opened && !win.typing; onActivated: backend.seekRelative(5) }
-    Shortcut { sequence: "Ctrl+Left"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened; onActivated: backend.previousTrack() }
-    Shortcut { sequence: "Ctrl+Right"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened; onActivated: backend.nextTrack() }
-    Shortcut { sequence: "Ctrl+M"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened; onActivated: backend.toggleMute() }
-    Shortcut { sequence: "Ctrl+,"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened; onActivated: { if (!win.miniPlayer) win.toggleSettings() } }
+    Shortcut { sequence: "Ctrl+Left"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened; onActivated: backend.previousTrack() }
+    Shortcut { sequence: "Ctrl+Right"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened; onActivated: backend.nextTrack() }
+    Shortcut { sequence: "Ctrl+M"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened; onActivated: backend.toggleMute() }
+    Shortcut { sequence: "Ctrl+,"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened; onActivated: { if (!win.miniPlayer) win.toggleSettings() } }
     Shortcut { sequence: "S"; enabled: !groupingDialog.opened && !win.typing && !win.miniPlayer && !win.settingsOpen; onActivated: win.toggleStats() }
-    Shortcut { sequence: "Ctrl+F"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened; onActivated: { win.fullscreenVisualizer = false; win.visualizerOpen = false; win.lyricsOpen = false; win.settingsOpen = false; searchField.forceActiveFocus(); searchField.selectAll() } }
+    Shortcut { sequence: "Ctrl+F"; enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened; onActivated: { win.fullscreenVisualizer = false; win.visualizerOpen = false; win.lyricsOpen = false; win.settingsOpen = false; searchField.forceActiveFocus(); searchField.selectAll() } }
     Shortcut { sequence: "1"; enabled: !groupingDialog.opened && !win.typing && !win.settingsOpen; onActivated: win.selectView(0) }
     Shortcut { sequence: "2"; enabled: !groupingDialog.opened && !win.typing && !win.settingsOpen; onActivated: win.selectView(1) }
     Shortcut { sequence: "3"; enabled: !groupingDialog.opened && !win.typing && !win.settingsOpen; onActivated: win.selectView(2) }
@@ -390,7 +391,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Escape"
-        enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !helpPopup.opened && !newPlaylistDialog.opened && !renamePlaylistDialog.opened && !youtubeImportDialog.opened && !youtubeFailuresDialog.opened
+        enabled: !groupingDialog.opened && !albumSuggestionsDialog.opened && !hideTrackDialog.opened && !hiddenTracksDialog.opened && !helpPopup.opened && !newPlaylistDialog.opened && !renamePlaylistDialog.opened && !youtubeImportDialog.opened && !youtubeFailuresDialog.opened
                  && !playlistPickerPopup.opened && !eqPopup.opened && !trackInfoDialog.opened
         onActivated: {
             if (win.onboardingOpen) {
@@ -1565,6 +1566,23 @@ ApplicationWindow {
                                             }
                                         }
 
+                                        SleekButton {
+                                            objectName: "hiddenTracksButton"
+                                            variant: "pill"
+                                            text: backend.hiddenTrackCount > 0
+                                                  ? qsTr("Hidden tracks (%1)").arg(backend.hiddenTrackCount)
+                                                  : qsTr("Hidden tracks")
+                                            implicitHeight: 28
+                                            fontSize: 11
+                                            horizontalPadding: 11
+                                            accentColor: win.appAccent
+                                            accentForeground: win.appAccentForeground
+                                            foregroundColor: win.appForeground
+                                            mutedColor: win.mutedColor
+                                            reducedMotion: backend.reducedMotion
+                                            onClicked: hiddenTracksDialog.openPanel()
+                                        }
+
                                         Label {
                                             text: qsTr("%Ln tracks", "", backend.tracksModel.count)
                                             font.pixelSize: 11
@@ -2226,6 +2244,7 @@ ApplicationWindow {
                             // Page 5: Favorites
                             Item {
                                 TrackListView {
+                                    objectName: "favoritesTrackList"
                                     anchors.fill: parent
                                     anchors.margins: 20
                                     model: backend.favoritesModel
@@ -6373,10 +6392,32 @@ ApplicationWindow {
         onGoToArtistRequested: artist => win.goToArtist(artist)
         onInfoRequested: trackId => trackInfoDialog.openForTrack(trackId)
         onGroupingRequested: ids => groupingDialog.openForTracks(ids)
+        onHideRequested: trackId => hideTrackDialog.openForTrack(trackId)
+        onManageHiddenRequested: hiddenTracksDialog.openPanel()
         onNewPlaylistRequested: ids => {
             win.pendingPlaylistTrackIds = ids
             newPlaylistDialog.open()
         }
+    }
+
+    HideTrackDialog {
+        id: hideTrackDialog
+        panelColor: win.panelColor
+        surfaceColor: win.surfaceColor
+        borderColor: win.borderColor
+        appForeground: win.appForeground
+        appAccent: win.appAccent
+        mutedColor: win.mutedColor
+    }
+
+    HiddenTracksDialog {
+        id: hiddenTracksDialog
+        panelColor: win.panelColor
+        surfaceColor: win.surfaceColor
+        borderColor: win.borderColor
+        appForeground: win.appForeground
+        appAccent: win.appAccent
+        mutedColor: win.mutedColor
     }
 
     function openCurrentTrackMenu() {

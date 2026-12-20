@@ -55,6 +55,8 @@ QVariant TrackListModel::data(const QModelIndex &index, int role) const {
         return track.sampleRate;
     case CodecRole:
         return track.codec;
+    case HiddenRole:
+        return m_hidden.contains(track.id);
     default:
         return {};
     }
@@ -79,6 +81,7 @@ QHash<int, QByteArray> TrackListModel::roleNames() const {
         {BitrateRole, "bitrate"},
         {SampleRateRole, "sampleRate"},
         {CodecRole, "codec"},
+        {HiddenRole, "hidden"},
     };
 }
 
@@ -131,6 +134,23 @@ void TrackListModel::updateFavorite(qint64 trackId, bool favorite) {
     for (int row = 0; row < m_tracks.size(); ++row) {
         if (m_tracks[row].id == trackId)
             emit dataChanged(index(row), index(row), {FavoriteRole});
+    }
+}
+
+void TrackListModel::setHiddenIds(const QSet<qint64> &ids, bool emitSignal) {
+    m_hidden = ids;
+    if (emitSignal && !m_tracks.isEmpty())
+        emit dataChanged(index(0), index(static_cast<int>(m_tracks.size()) - 1), {HiddenRole});
+}
+
+void TrackListModel::updateHidden(qint64 trackId, bool hidden) {
+    if (hidden)
+        m_hidden.insert(trackId);
+    else
+        m_hidden.remove(trackId);
+    for (int row = 0; row < m_tracks.size(); ++row) {
+        if (m_tracks[row].id == trackId)
+            emit dataChanged(index(row), index(row), {HiddenRole});
     }
 }
 

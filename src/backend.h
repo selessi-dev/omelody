@@ -115,6 +115,9 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList albumGroupingSuggestions READ albumGroupingSuggestions NOTIFY albumGroupingSuggestionsChanged)
     Q_PROPERTY(QString albumGroupingSuggestionsState READ albumGroupingSuggestionsState NOTIFY albumGroupingSuggestionsChanged)
     Q_PROPERTY(QString albumGroupingApprovalState READ albumGroupingApprovalState NOTIFY albumGroupingApprovalChanged)
+    Q_PROPERTY(QVariantList hiddenTracks READ hiddenTracks NOTIFY hiddenTracksChanged)
+    Q_PROPERTY(int hiddenTrackCount READ hiddenTrackCount NOTIFY hiddenTracksChanged)
+    Q_PROPERTY(bool exclusionsBusy READ exclusionsBusy NOTIFY exclusionsBusyChanged)
     Q_PROPERTY(qint64 activeSourceId READ activeSourceId NOTIFY libraryChanged)
     Q_PROPERTY(QString activeSourceName READ activeSourceName NOTIFY libraryChanged)
     Q_PROPERTY(bool scanning READ scanning NOTIFY busyChanged)
@@ -313,6 +316,14 @@ public:
     Q_INVOKABLE void findAlbumGroupingSuggestions();
     Q_INVOKABLE QVariantMap albumGroupingSuggestionPreview(int index) const;
     Q_INVOKABLE bool approveAlbumGroupingSuggestion(int index);
+    QVariantList hiddenTracks() const { return m_hiddenTracks; }
+    int hiddenTrackCount() const { return static_cast<int>(m_hiddenTracks.size()); }
+    bool exclusionsBusy() const;
+    Q_INVOKABLE QVariantMap hideTrackPreview(qint64 trackId) const;
+    Q_INVOKABLE bool hideTrackFromLibrary(qint64 trackId);
+    Q_INVOKABLE bool restoreHiddenTrack(qint64 trackId);
+    Q_INVOKABLE void refreshHiddenTracks();
+    Q_INVOKABLE bool isTrackHidden(qint64 trackId) const { return m_hiddenIds.contains(trackId); }
     Q_INVOKABLE void loadListeningStats(const QString &range = QStringLiteral("all"));
     Q_INVOKABLE bool saveTrackTags(qint64 trackId, const QString &title, const QString &artist,
                                    const QString &albumArtist, const QString &album, const QString &genre,
@@ -423,6 +434,8 @@ signals:
     void homeRecommendationsStateChanged();
     void albumGroupingSuggestionsChanged();
     void albumGroupingApprovalChanged();
+    void hiddenTracksChanged();
+    void exclusionsBusyChanged();
     void playbackChanged();
     void playbackFavoriteChanged();
     void positionChanged();
@@ -448,6 +461,8 @@ private:
     void reloadLibrary();
     void reloadTracksModel();
     void reloadPlaylistsOnly();
+    void reloadHiddenTracks();
+    QString exclusionsBusyReason() const;
     void loadLyricsForCurrentTrack(bool allowAutoFetch = false);
     void notifyCurrentTrack();
     void executeSearch();
@@ -556,6 +571,8 @@ private:
     bool m_groupingDeferredLaunchCheck = false;
 
     QSet<qint64> m_favoriteIds;
+    QSet<qint64> m_hiddenIds;
+    QVariantList m_hiddenTracks;
     int m_totalTrackCount = 0;
     QString m_trackSortBy = QStringLiteral("title");
     bool m_trackSortAscending = true;

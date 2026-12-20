@@ -15,7 +15,8 @@ int main() {
     sqlite3 *db = nullptr;
     assert(sqlite3_open(":memory:", &db) == SQLITE_OK);
     const char *schema =
-        "CREATE TABLE tracks(id INTEGER PRIMARY KEY, play_count INTEGER NOT NULL, last_played_at INTEGER, artist TEXT);"
+        "CREATE TABLE tracks(id INTEGER PRIMARY KEY, play_count INTEGER NOT NULL, last_played_at INTEGER, artist TEXT, path TEXT GENERATED ALWAYS AS ('/t/' || id) VIRTUAL);"
+        "CREATE TABLE library_exclusions(path TEXT PRIMARY KEY NOT NULL, excluded_at INTEGER NOT NULL DEFAULT (unixepoch()));"
         "CREATE TABLE favorites(track_id INTEGER PRIMARY KEY, added_at INTEGER NOT NULL);"
         "CREATE INDEX idx_favorites_added_at ON favorites(added_at DESC, track_id DESC);"
         "CREATE TABLE play_history(track_id INTEGER, played_at INTEGER);"
@@ -78,6 +79,21 @@ int main() {
     assert(trackIds(db, Shelf::Favorites, 0, now, &error).isEmpty() && error.isEmpty());
     assert((trackIds(db, Shelf::Favorites, 1, now, &error) == QVector<qint64>{3}));
 
+    // Exclusions must filter candidates before limits on every Home shelf.
+    assert(sqlite3_exec(db, "INSERT INTO library_exclusions(path) VALUES('/t/3');",
+                        nullptr, nullptr, nullptr) == SQLITE_OK);
+    assert((trackIds(db, Shelf::Favorites, 1, now, &error) == QVector<qint64>{2}));
+    assert((trackIds(db, Shelf::Favorites, 10, now, &error) == QVector<qint64>{2, 1}));
+    assert((trackIds(db, Shelf::HeavyRotation, 10, now, &error) == QVector<qint64>{2}));
+    assert(sqlite3_exec(db, "INSERT INTO library_exclusions(path) VALUES('/t/2');",
+                        nullptr, nullptr, nullptr) == SQLITE_OK);
+    assert(trackIds(db, Shelf::ForgottenFavorites, 10, now, &error).isEmpty() && error.isEmpty());
+    for (qint64 id : trackIds(db, Shelf::DailyMix, 4, dayStart, &error))
+        assert(id != 2 && id != 3);
+    for (qint64 id : trackIds(db, Shelf::Underplayed, 10, now, &error))
+        assert(id != 2 && id != 3);
+    assert(sqlite3_exec(db, "DELETE FROM library_exclusions;", nullptr, nullptr, nullptr) == SQLITE_OK);
+
     // Copenhagen's spring DST day is 23 hours. Test both exclusive
     // boundaries, duplicate plays, missing tracks, current year and leap day.
     const QTimeZone zone("Europe/Copenhagen");
@@ -106,6 +122,10 @@ int main() {
     add(1, stamp(2025, 3, 31, 12));
     assert((trackIds(db, Shelf::OnThisDay, 10, stamp(2025, 3, 31, 13), &error, zone) == QVector<qint64>{3, 2}));
     assert(error.isEmpty());
+    assert(sqlite3_exec(db, "INSERT INTO library_exclusions(path) VALUES('/t/3');", nullptr, nullptr, nullptr) == SQLITE_OK);
+    assert((trackIds(db, Shelf::OnThisDay, 1, stamp(2025, 3, 31, 13), &error, zone) == QVector<qint64>{2}));
+    assert(error.isEmpty());
+    assert(sqlite3_exec(db, "DELETE FROM library_exclusions;", nullptr, nullptr, nullptr) == SQLITE_OK);
     add(4, stamp(2020, 2, 29, 12));
     add(2, stamp(2021, 2, 28, 12));
     assert((trackIds(db, Shelf::OnThisDay, 10, stamp(2024, 2, 29, 12), &error, zone) == QVector<qint64>{4}));
@@ -213,7 +233,8 @@ int main() {
     sqlite3 *disk = nullptr;
     assert(sqlite3_open(path.toUtf8().constData(), &disk) == SQLITE_OK);
     assert(sqlite3_exec(disk, "ALTER TABLE tracks DROP COLUMN album_artist_override;"
-                              "DELETE FROM schema_migrations WHERE version=16;",
+                              "DROP TABLE library_exclusions;"
+                              "DELETE FROM schema_migrations WHERE version>=16;",
                         nullptr, nullptr, nullptr) == SQLITE_OK);
     sqlite3_close(disk);
     Database library;

@@ -30,6 +30,22 @@ struct Track {
     QString codec;
 };
 
+struct ExcludedTrack {
+    Track track;
+    qint64 excludedAt = 0;
+    bool hasSource = false;
+    bool fileAvailable = false;
+
+    bool restorable() const { return hasSource && fileAvailable; }
+    QString availabilityStatus() const {
+        if (restorable())
+            return QStringLiteral("available");
+        if (!fileAvailable)
+            return QStringLiteral("missing_file");
+        return QStringLiteral("no_source");
+    }
+};
+
 struct Album {
     QString title;
     QString artist;
@@ -201,6 +217,7 @@ public:
         BitrateRole,
         SampleRateRole,
         CodecRole,
+        HiddenRole,
     };
 
     explicit TrackListModel(QObject *parent = nullptr);
@@ -212,6 +229,8 @@ public:
     void setTracks(QVector<Track> tracks);
     void setFavoriteIds(const QSet<qint64> &ids, bool emitSignal = true);
     void updateFavorite(qint64 trackId, bool favorite);
+    void setHiddenIds(const QSet<qint64> &ids, bool emitSignal = true);
+    void updateHidden(qint64 trackId, bool hidden);
     const QVector<Track> &tracks() const { return m_tracks; }
     Q_INVOKABLE qint64 trackIdAt(int index) const;
     Q_INVOKABLE int indexOfTrackId(qint64 id) const;
@@ -223,6 +242,7 @@ signals:
 private:
     QVector<Track> m_tracks;
     QSet<qint64> m_favorites;
+    QSet<qint64> m_hidden;
 };
 
 class AlbumListModel : public QAbstractListModel {

@@ -14,6 +14,7 @@ Menu {
     property string primaryArtist: ""
     property string primaryAlbum: ""
     property bool primaryFavorite: false
+    property bool primaryHidden: false
     property bool playlistMode: false
     property real playlistId: 0
 
@@ -37,6 +38,8 @@ Menu {
     signal infoRequested(real trackId)
     signal newPlaylistRequested(var trackIds)
     signal groupingRequested(var trackIds)
+    signal hideRequested(real trackId)
+    signal manageHiddenRequested()
 
     readonly property bool isBulk: trackIds.length > 1
     readonly property int trackCount: trackIds.length > 0 ? trackIds.length : (primaryTrackId > 0 ? 1 : 0)
@@ -48,6 +51,7 @@ Menu {
         primaryArtist = artist || ""
         primaryAlbum = album || ""
         primaryFavorite = favorite
+        primaryHidden = trackId > 0 && backend.isTrackHidden(trackId)
         playlistMode = inPlaylist
         playlistId = plId || 0
         popup()
@@ -282,5 +286,28 @@ Menu {
         visible: !menu.isBulk && menu.primaryTrackId > 0
         text: qsTr("Show in folder")
         onTriggered: backend.revealTrackInFolder(menu.primaryTrackId)
+    }
+
+    MenuSeparator {
+        visible: !menu.isBulk && menu.primaryTrackId > 0
+        padding: 4
+        contentItem: Rectangle {
+            implicitHeight: 1
+            color: menu.borderColor
+        }
+    }
+
+    StyledMenuItem {
+        objectName: "contextHideFromLibrary"
+        visible: !menu.isBulk && menu.primaryTrackId > 0 && !menu.primaryHidden
+        text: qsTr("Hide from library…")
+        onTriggered: menu.hideRequested(menu.primaryTrackId)
+    }
+
+    StyledMenuItem {
+        objectName: "contextManageHidden"
+        visible: !menu.isBulk && menu.primaryTrackId > 0 && menu.primaryHidden
+        text: qsTr("Manage hidden tracks…")
+        onTriggered: menu.manageHiddenRequested()
     }
 }

@@ -46,6 +46,13 @@ public:
     bool removeSource(qint64 sourceId, QString *error = nullptr);
     QStringList readLegacySourcePaths(const QString &legacyDbPath) const;
 
+    // Reversible library exclusions (path-based, never modifies audio files)
+    bool excludeTrack(qint64 trackId, QString *error = nullptr);
+    bool restoreExcludedTrack(qint64 trackId, QString *error = nullptr);
+    QSet<qint64> excludedTrackIds() const;
+    QVector<ExcludedTrack> excludedTracks() const;
+    bool isTrackExcluded(qint64 trackId) const;
+
     // Library reads & smart views
     int trackCount() const;
     QVector<Track> allTracks(const QString &sortBy = QStringLiteral("title"), bool ascending = true) const;

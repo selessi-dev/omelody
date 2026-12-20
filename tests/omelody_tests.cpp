@@ -708,7 +708,7 @@ private slots:
                     for (let i = 0; i < 100; ++i)
                         tracks.append({trackId: i + 1, title: "Song " + i, artist: "Artist",
                                        album: "Album", trackNumber: i + 1, durationSeconds: 180,
-                                       artworkUrl: "", artworkAccent: "", favorite: false})
+                                       artworkUrl: "", artworkAccent: "", favorite: false, hidden: false})
                 }
                 TrackListView { anchors.fill: parent; model: tracks }
             }
@@ -1176,6 +1176,497 @@ private slots:
     }
 
     // --- SQLite Database & Stable Queue IDs ---
+
+    void exclusionFoundationRetainsOrphansAndTheirData() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString databasePath = dir.filePath("library.sqlite3");
+        QString error;
+        qint64 trackId = 0;
+        qint64 playlistId = 0;
+        qint64 queueId = 0;
+        {
+            Database db;
+            QVERIFY2(db.open(databasePath, &error), qPrintable(error));
+            Track track;
+            track.path = QStringLiteral("/fixture/music/song.flac");
+            track.title = QStringLiteral("Song");
+            const auto first = db.reconcileSource("/fixture/music", {track}, &error);
+            const auto second = db.reconcileSource("/fixture/music/nested", {track}, &error);
+            QVERIFY2(first.id > 0 && second.id > 0, qPrintable(error));
+            bool found = false;
+            trackId = db.trackByPath(track.path, &found).id;
+            QVERIFY(found);
+            bool favorite = false;
+            QVERIFY(db.toggleFavorite(trackId, &favorite, &error));
+            QVERIFY(favorite);
+            playlistId = db.createPlaylist("Saved", &error).id;
+            QVERIFY(playlistId > 0);
+            QVERIFY(db.addToPlaylist(playlistId, trackId, &error));
+            queueId = db.insertQueueItem(trackId, 0, &error);
+            QVERIFY(queueId > 0);
+            QVERIFY(db.recordPlay(trackId, &error));
+
+            QVERIFY2(db.excludeTrack(trackId, &error), qPrintable(error));
+            QVERIFY(db.excludeTrack(trackId, &error)); // Idempotent.
+            QVERIFY(!db.excludeTrack(-1, &error));
+            QVERIFY(!error.isEmpty());
+
+            QVERIFY2(db.reconcileSource("/fixture/music", {}, &error).id > 0, qPrintable(error));
+            QVERIFY2(db.removeSource(second.id, &error), qPrintable(error));
+            QCOMPARE(db.trackByPath(track.path, &found).id, trackId);
+            QVERIFY(found);
+            QCOMPARE(db.favoriteTracks().size(), 1);
+            QCOMPARE(db.playlistTracks(playlistId).size(), 1);
+            QCOMPARE(db.loadQueue().items.size(), 1);
+            QCOMPARE(db.loadQueue().items[0].id, queueId);
+            QCOMPARE(db.trackById(trackId).playCount, 1);
+        }
+        {
+            Database db;
+            QVERIFY2(db.open(databasePath, &error), qPrintable(error));
+            bool found = false;
+            QCOMPARE(db.trackByPath("/fixture/music/song.flac", &found).id, trackId);
+            QVERIFY(found);
+            QCOMPARE(db.favoriteTracks().size(), 1);
+            QCOMPARE(db.playlistTracks(playlistId).size(), 1);
+            QCOMPARE(db.loadQueue().items[0].id, queueId);
+            QCOMPARE(db.trackById(trackId).playCount, 1);
+        }
+    }
+
+    void exclusionRestoreRequiresAvailableSourceAndFile() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString filePath = dir.filePath("song.flac");
+        QVERIFY(write(filePath, "fixture"));
+        Database db;
+        QString error;
+        QVERIFY2(db.open(dir.filePath("library.sqlite3"), &error), qPrintable(error));
+        Track track;
+        track.path = QFileInfo(filePath).canonicalFilePath();
+        track.title = "Song";
+        const auto source = db.reconcileSource(dir.path(), {track}, &error);
+        QVERIFY2(source.id > 0, qPrintable(error));
+        bool found = false;
+        const qint64 id = db.trackByPath(track.path, &found).id;
+        QVERIFY(found);
+        QVERIFY(db.excludeTrack(id, &error));
+        QVERIFY(QFile::remove(filePath));
+        QVERIFY(!db.restoreExcludedTrack(id, &error));
+        QVERIFY(!error.isEmpty());
+        // The retained exclusion still protects the row when its source goes.
+        QVERIFY(db.removeSource(source.id, &error));
+        QCOMPARE(db.trackById(id, &found).id, id);
+        QVERIFY(found);
+        QVERIFY(write(filePath, "fixture"));
+        QVERIFY(!db.restoreExcludedTrack(id, &error)); // No source membership.
+        QVERIFY2(db.reconcileSource(dir.path(), {track}, &error).id > 0, qPrintable(error));
+        QVERIFY2(db.restoreExcludedTrack(id, &error), qPrintable(error));
+        QVERIFY(!db.restoreExcludedTrack(id, &error));
+        // Once restored, existing orphan cleanup semantics apply.
+        QVERIFY(db.reconcileSource(dir.path(), {}, &error).id > 0);
+        db.trackById(id, &found);
+        QVERIFY(!found);
+    }
+
+    void exclusionFiltersLibraryCandidatesBeforeGroupingAndLimits() {
+        QTemporaryDir dir;
+        Database db;
+        QString error;
+        QVERIFY2(db.open(dir.filePath("library.sqlite3"), &error), qPrintable(error));
+        Track one, two, three;
+        one.path = "/fixture/one"; one.title = "Duplicate"; one.artist = "Artist"; one.album = "Album";
+        two = one; two.path = "/fixture/two";
+        three = one; three.path = "/fixture/three"; three.title = "Other";
+        QVERIFY(db.reconcileSource("/fixture", {one, two, three}, &error).id > 0);
+        bool found = false;
+        const qint64 hidden = db.trackByPath(one.path, &found).id;
+        QVERIFY(found);
+        QVERIFY(db.toggleFavorite(hidden, nullptr, &error));
+        const auto playlist = db.createPlaylist("Saved", &error);
+        QVERIFY(db.addToPlaylist(playlist.id, hidden, &error));
+        QVERIFY(db.insertQueueItem(hidden, 0, &error) > 0);
+        QVERIFY(db.excludeTrack(hidden, &error));
+        QCOMPARE(db.trackCount(), 2);
+        QCOMPARE(db.allTracks().size(), 2);
+        QCOMPARE(db.filteredTracks({}, {}, "duplicates", "title", true).size(), 0);
+        QCOMPARE(db.duplicateTracks().size(), 0);
+        QCOMPARE(db.search("Duplicate").tracks.size(), 1);
+        QCOMPARE(db.albumTracks("Album", "Artist").size(), 2);
+        QCOMPARE(db.artistTracks("Artist").size(), 2);
+        QCOMPARE(db.albums().first().trackCount, 2);
+        QCOMPARE(db.search("Album").albums.first().trackCount, 2);
+        QCOMPARE(db.favoriteTracks().first().id, hidden);
+        QCOMPARE(db.playlistTracks(playlist.id).first().id, hidden);
+        QCOMPARE(db.loadQueue().items.first().track.id, hidden);
+        QCOMPARE(db.trackById(hidden, &found).id, hidden);
+        QVERIFY(found);
+    }
+
+    void exclusionFiltersHomeShelvesGenresRecentAndPreservesMetrics() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString dbPath = dir.filePath("library.sqlite3");
+        const QString fileA = dir.filePath("a.wav");
+        const QString fileB = dir.filePath("b.wav");
+        QVERIFY(write(fileA, "a"));
+        QVERIFY(write(fileB, "b"));
+        QString error;
+        qint64 idA = 0;
+        qint64 idB = 0;
+        {
+            Database db;
+            QVERIFY2(db.open(dbPath, &error), qPrintable(error));
+            Track a, b;
+            a.path = QFileInfo(fileA).canonicalFilePath();
+            a.title = "Track A";
+            a.artist = "Artist A";
+            a.album = "Album A";
+            a.genre = "Ambient";
+            b.path = QFileInfo(fileB).canonicalFilePath();
+            b.title = "Track B";
+            b.artist = "Artist B";
+            b.album = "Album B";
+            b.genre = "Jazz";
+            const auto src = db.reconcileSource(dir.path(), {a, b}, &error);
+            QVERIFY2(src.id > 0, qPrintable(error));
+            QCOMPARE(src.trackCount, 2);
+
+            idA = db.trackByPath(a.path).id;
+            idB = db.trackByPath(b.path).id;
+            QVERIFY(idA > 0 && idB > 0);
+
+            qint64 histA = 0, histB = 0;
+            QVERIFY(db.recordPlay(idB, &error, &histB));
+            QVERIFY(db.saveListeningTime(histB, 30000, &error));
+            QVERIFY(db.recordPlay(idA, &error, &histA));
+            QVERIFY(db.saveListeningTime(histA, 90000, &error));
+            QVERIFY(db.recordPlay(idA, &error)); // A has 2 plays, B has 1
+            QVERIFY(db.toggleFavorite(idA, nullptr, &error));
+            QVERIFY(db.toggleFavorite(idB, nullptr, &error));
+
+            QVERIFY2(db.excludeTrack(idA, &error), qPrintable(error));
+            QVERIFY(db.isTrackExcluded(idA));
+            QVERIFY(!db.isTrackExcluded(idB));
+            QCOMPARE(db.excludedTrackIds(), QSet<qint64>{idA});
+
+            // Source track count reflects visible tracks.
+            QCOMPARE(db.sources().first().trackCount, 1);
+            QCOMPARE(db.sourceById(src.id).trackCount, 1);
+
+            // Genres, recent, most played, recently added, and Home shelves filter BEFORE limit.
+            const QVariantList genres = db.homeGenres(&error);
+            QVERIFY2(error.isEmpty(), qPrintable(error));
+            QCOMPARE(genres.size(), 1);
+            QCOMPARE(genres.first().toMap().value("tag").toString(), QString("Jazz"));
+
+            const auto recent1 = db.recentlyPlayedTracks(1, &error);
+            QVERIFY2(error.isEmpty(), qPrintable(error));
+            QCOMPARE(recent1.size(), 1);
+            QCOMPARE(recent1.first().id, idB);
+
+            const auto most1 = db.mostPlayedTracks(1);
+            QCOMPARE(most1.size(), 1);
+            QCOMPARE(most1.first().id, idB);
+
+            const auto added1 = db.recentlyAddedTracks(1, &error);
+            QVERIFY2(error.isEmpty(), qPrintable(error));
+            QCOMPARE(added1.size(), 1);
+            QCOMPARE(added1.first().id, idB);
+
+            const auto addedToday = db.recentlyAddedTracksForPeriod("today", QDateTime::currentDateTime(), 1, &error);
+            QVERIFY2(error.isEmpty(), qPrintable(error));
+            QCOMPARE(addedToday.size(), 1);
+            QCOMPARE(addedToday.first().id, idB);
+
+            const auto homeFavs = db.homeRecommendationTracks("favorites", 1, &error);
+            QVERIFY2(error.isEmpty(), qPrintable(error));
+            QCOMPARE(homeFavs.size(), 1);
+            QCOMPARE(homeFavs.first().id, idB);
+
+            const auto homeRot = db.homeRecommendationTracks("rotation", 1, &error);
+            QVERIFY2(error.isEmpty(), qPrintable(error));
+            QCOMPARE(homeRot.size(), 1);
+            QCOMPARE(homeRot.first().id, idB);
+
+            const auto homeFavAlbums = db.homeRecommendationAlbums(true, 10, &error);
+            QVERIFY2(error.isEmpty(), qPrintable(error));
+            QCOMPARE(homeFavAlbums.size(), 1);
+            QCOMPARE(homeFavAlbums.first().title, QString("Album B"));
+
+            // Aggregate listening metrics and milestones retain the excluded track's history.
+            const auto stats = db.listeningStats();
+            QCOMPARE(stats.totalPlays, 3);
+            QCOMPARE(stats.totalSeconds, 120);
+            QCOMPARE(stats.uniqueTracks, 2);
+            const auto milestones = db.listeningMilestones(&error);
+            QVERIFY2(error.isEmpty(), qPrintable(error));
+            QCOMPARE(milestones.value("starts").toInt(), 3);
+            QCOMPARE(milestones.value("milliseconds").toLongLong(), 120000);
+
+            // Excluded track listing reports accurate availability.
+            const auto excluded = db.excludedTracks();
+            QCOMPARE(excluded.size(), 1);
+            QCOMPARE(excluded.first().track.id, idA);
+            QVERIFY(excluded.first().restorable());
+            QCOMPARE(excluded.first().availabilityStatus(), QString("available"));
+        }
+        // Reopen database (restart) and verify metrics + exclusion survive.
+        {
+            Database db;
+            QVERIFY2(db.open(dbPath, &error), qPrintable(error));
+            QVERIFY(db.isTrackExcluded(idA));
+            QCOMPARE(db.listeningStats().totalPlays, 3);
+            QCOMPARE(db.listeningStats().totalSeconds, 120);
+            QCOMPARE(db.excludedTracks().size(), 1);
+        }
+    }
+
+    void backendExclusionGuardsScansImportsPreservesPlaybackAndRefreshesAsyncHome() {
+        QTemporaryDir dir;
+        QTemporaryDir musicDir;
+        QTemporaryDir secondDir;
+        QVERIFY(dir.isValid() && musicDir.isValid() && secondDir.isValid());
+        const QString pathA = musicDir.filePath("alpha.wav");
+        const QString pathB = musicDir.filePath("beta.wav");
+        QVERIFY(writeSineWav(pathA, 440.0, 15.0));
+        QVERIFY(writeSineWav(pathB, 520.0, 15.0));
+        QVERIFY(writeSineWav(secondDir.filePath("gamma.wav"), 660.0, 1.0));
+
+        Backend backend(dir.path() + "/data", true /* fakeAudio */, false /* noMpris */,
+                        new FakeFilePicker(musicDir.path()));
+        backend.scanFolder(musicDir.path());
+        QTRY_COMPARE_WITH_TIMEOUT(backend.totalTrackCount(), 2, 5000);
+        QTRY_VERIFY(!backend.exclusionsBusy());
+
+        const qint64 idA = backend.database().trackByPath(QFileInfo(pathA).canonicalFilePath()).id;
+        const qint64 idB = backend.database().trackByPath(QFileInfo(pathB).canonicalFilePath()).id;
+        QVERIFY(idA > 0 && idB > 0);
+
+        backend.toggleFavorite(idA);
+        backend.createPlaylist("KeepMe");
+        const qint64 playlistId = backend.playlistsModel()->playlists().first().id;
+        backend.addToPlaylist(playlistId, idA);
+        backend.selectPlaylist(playlistId);
+
+        // Play track A so it is active in queue and playing.
+        backend.playLibraryTrack(idA);
+        QTRY_COMPARE(backend.playbackStatus(), QString("playing"));
+        const qint64 activeQueueId = backend.currentQueueItemId();
+        const int activeQueueCount = backend.queueModel()->rowCount();
+
+        // Start a scan and verify hide is refused without cancelling the scan.
+        backend.scanFolder(secondDir.path());
+        if (backend.exclusionsBusy()) {
+            QVERIFY(!backend.hideTrackFromLibrary(idA));
+            QVERIFY(!backend.errorMessage().isEmpty());
+            QVERIFY(!backend.isTrackHidden(idA));
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(backend.totalTrackCount(), 3, 5000);
+        QTRY_VERIFY(!backend.exclusionsBusy());
+
+        // Start an async Home refresh, then hide track A immediately: stale snapshot must not keep track A.
+        backend.requestHomeRecommendations();
+        QSignalSpy queueReset(backend.queueModel(), &QAbstractItemModel::modelReset);
+        QVERIFY(backend.hideTrackFromLibrary(idA));
+        QCOMPARE(queueReset.count(), 0);
+        QCOMPARE(backend.currentTrackId(), idA);
+        QCOMPARE(backend.currentQueueItemId(), activeQueueId);
+        QCOMPARE(backend.queueModel()->rowCount(), activeQueueCount);
+        QCOMPARE(backend.playbackStatus(), QString("playing"));
+
+        // Library hides track A, while Favorites and Playlist retain it with hidden=true.
+        QCOMPARE(backend.totalTrackCount(), 2);
+        QCOMPARE(backend.tracksModel()->indexOfTrackId(idA), -1);
+        QCOMPARE(backend.favoritesModel()->rowCount(), 1);
+        QCOMPARE(backend.favoritesModel()->data(backend.favoritesModel()->index(0), TrackListModel::HiddenRole).toBool(), true);
+        QCOMPARE(backend.playlistTracksModel()->rowCount(), 1);
+        QCOMPARE(backend.playlistTracksModel()->data(backend.playlistTracksModel()->index(0), TrackListModel::HiddenRole).toBool(), true);
+        QCOMPARE(backend.hiddenTrackCount(), 1);
+        QCOMPARE(backend.hiddenTracks().first().toMap().value("status").toString(), QString("available"));
+
+        // Async Home snapshot completes without track A.
+        QTRY_COMPARE_WITH_TIMEOUT(backend.homeRecommendationsState(), QString("ready"), 5000);
+        const QVariantMap home = backend.homeRecommendations();
+        for (const QString &section : {QStringLiteral("recent"), QStringLiteral("added"), QStringLiteral("favorites"),
+                                       QStringLiteral("discover"), QStringLiteral("dailyMix")}) {
+            for (const QVariant &v : home.value(section).toList())
+                QVERIFY(v.toMap().value("id").toLongLong() != idA);
+        }
+
+        // Removing the file prevents restore and marks it missing_file.
+        backend.stopPlayback();
+        QVERIFY(QFile::remove(pathA));
+        backend.refreshHiddenTracks();
+        QCOMPARE(backend.hiddenTracks().first().toMap().value("status").toString(), QString("missing_file"));
+        QCOMPARE(backend.hiddenTracks().first().toMap().value("restorable").toBool(), false);
+        QVERIFY(!backend.restoreHiddenTrack(idA));
+        QVERIFY(!backend.errorMessage().isEmpty());
+        QVERIFY(backend.isTrackHidden(idA));
+
+        // Recreate file, wait for scan/watcher, rescan, and restore.
+        QVERIFY(writeSineWav(pathA, 440.0, 15.0));
+        backend.scanFolder(musicDir.path());
+        QTRY_VERIFY_WITH_TIMEOUT(!backend.exclusionsBusy(), 5000);
+        QVERIFY(backend.restoreHiddenTrack(idA));
+        QCOMPARE(backend.hiddenTrackCount(), 0);
+        QCOMPARE(backend.totalTrackCount(), 3);
+        QVERIFY(backend.tracksModel()->indexOfTrackId(idA) >= 0);
+        QCOMPARE(backend.favoritesModel()->data(backend.favoritesModel()->index(0), TrackListModel::HiddenRole).toBool(), false);
+        QCOMPARE(backend.playlistTracksModel()->data(backend.playlistTracksModel()->index(0), TrackListModel::HiddenRole).toBool(), false);
+    }
+
+    void exclusionUiDialogsIndicatorsAndKeyboardAccessibility() {
+        QTemporaryDir dir;
+        QTemporaryDir musicDir;
+        QVERIFY(dir.isValid() && musicDir.isValid());
+        const QString pathA = musicDir.filePath("one.wav");
+        const QString pathB = musicDir.filePath("two.wav");
+        QVERIFY(writeSineWav(pathA, 440.0, 1.0));
+        QVERIFY(writeSineWav(pathB, 520.0, 1.0));
+
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.path() + "/data", true /* fakeAudio */, false /* noMpris */,
+                        new FakeFilePicker(musicDir.path()));
+        backend.completeOnboarding();
+        backend.scanFolder(musicDir.path());
+        QTRY_COMPARE_WITH_TIMEOUT(backend.totalTrackCount(), 2, 5000);
+        QTRY_VERIFY(!backend.exclusionsBusy());
+
+        const qint64 idA = backend.database().trackByPath(QFileInfo(pathA).canonicalFilePath()).id;
+        const qint64 idB = backend.database().trackByPath(QFileInfo(pathB).canonicalFilePath()).id;
+        backend.toggleFavorite(idA);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        // Context menu shows single-track hide, not bulk hide.
+        auto *menu = window->findChild<QObject *>("trackContextMenu");
+        auto *hideItem = window->findChild<QObject *>("contextHideFromLibrary");
+        auto *manageItem = window->findChild<QObject *>("contextManageHidden");
+        QVERIFY(menu && hideItem && manageItem);
+        const QVariantList bothIds{idA, idB};
+        const QVariantList singleId{idA};
+        QVERIFY(QMetaObject::invokeMethod(menu, "openForTracks",
+                                          Q_ARG(QVariant, bothIds),
+                                          Q_ARG(QVariant, idA), Q_ARG(QVariant, QString("one")),
+                                          Q_ARG(QVariant, QString()), Q_ARG(QVariant, QString()),
+                                          Q_ARG(QVariant, true), Q_ARG(QVariant, false), Q_ARG(QVariant, 0)));
+        QVERIFY(!hideItem->property("visible").toBool());
+        QVERIFY(!manageItem->property("visible").toBool());
+        QMetaObject::invokeMethod(menu, "close");
+
+        QVERIFY(QMetaObject::invokeMethod(menu, "openForTracks",
+                                          Q_ARG(QVariant, singleId),
+                                          Q_ARG(QVariant, idA), Q_ARG(QVariant, QString("one")),
+                                          Q_ARG(QVariant, QString()), Q_ARG(QVariant, QString()),
+                                          Q_ARG(QVariant, true), Q_ARG(QVariant, false), Q_ARG(QVariant, 0)));
+        QVERIFY(hideItem->property("visible").toBool());
+        QVERIFY(!manageItem->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(hideItem, "click"));
+
+        auto *hideDialog = window->findChild<QObject *>("hideTrackDialog");
+        QVERIFY(hideDialog);
+        QTRY_VERIFY(hideDialog->property("opened").toBool());
+        auto *fileNotice = item(window->contentItem(), "hideTrackFileNotice");
+        auto *pathLimits = item(window->contentItem(), "hideTrackPathLimitsLabel");
+        QVERIFY(fileNotice && fileNotice->property("text").toString().contains("not be modified"));
+        QVERIFY(pathLimits && pathLimits->property("text").toString().contains("file path"));
+
+        // Escape cancels without hiding.
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!hideDialog->property("opened").toBool());
+        QCOMPARE(backend.hiddenTrackCount(), 0);
+
+        // Reopen and confirm hide.
+        QVERIFY(QMetaObject::invokeMethod(hideDialog, "openForTrack", Q_ARG(QVariant, idA)));
+        QTRY_VERIFY(hideDialog->property("opened").toBool());
+        auto *confirmBtn = item(window->contentItem(), "hideTrackConfirmButton");
+        QVERIFY(confirmBtn && confirmBtn->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(confirmBtn, "click"));
+        QTRY_VERIFY(!hideDialog->property("opened").toBool());
+        QCOMPARE(backend.hiddenTrackCount(), 1);
+        QCOMPARE(backend.totalTrackCount(), 1);
+
+        // Switch to Favorites view and verify unambiguous Hidden from library badge is visible.
+        QVERIFY(QMetaObject::invokeMethod(window, "selectView", Q_ARG(QVariant, QVariant(3))));
+        auto *favoritesList = item(window->contentItem(), "favoritesTrackList");
+        QVERIFY(favoritesList);
+        auto hasVisibleHiddenBadge = [&]() {
+            auto *badge = item(favoritesList, "hiddenTrackBadge");
+            return badge && badge->isVisible();
+        };
+        QTRY_VERIFY(hasVisibleHiddenBadge());
+
+        // Switch to All songs, open Hidden tracks dialog, check available -> missing -> restore flow.
+        QVERIFY(QMetaObject::invokeMethod(window, "selectView", Q_ARG(QVariant, QVariant(0))));
+        auto *hiddenBtn = item(window->contentItem(), "hiddenTracksButton");
+        QVERIFY(hiddenBtn && hiddenBtn->isVisible());
+        QVERIFY(hiddenBtn->property("text").toString().contains("1"));
+        QVERIFY(QMetaObject::invokeMethod(hiddenBtn, "click"));
+        auto *hiddenDialog = window->findChild<QObject *>("hiddenTracksDialog");
+        QVERIFY(hiddenDialog);
+        QTRY_VERIFY(hiddenDialog->property("opened").toBool());
+        auto *availLabel = item(window->contentItem(), "hiddenRowAvailability");
+        auto *restoreBtn = item(window->contentItem(), "hiddenTrackRestoreButton");
+        QVERIFY(availLabel && restoreBtn);
+        QCOMPARE(availLabel->property("text").toString(), QString("Available to restore"));
+        QVERIFY(restoreBtn->isEnabled());
+        auto *restoreAccessible = QAccessible::queryAccessibleInterface(restoreBtn);
+        QVERIFY(restoreAccessible && restoreAccessible->text(QAccessible::Name).contains("Restore"));
+
+        // Remove file and refresh: must clearly mark not playable and disable Restore.
+        QVERIFY(QFile::remove(pathA));
+        auto *refreshBtn = item(window->contentItem(), "hiddenTracksRefreshButton");
+        QVERIFY(refreshBtn);
+        QVERIFY(QMetaObject::invokeMethod(refreshBtn, "click"));
+        QTRY_COMPARE(item(window->contentItem(), "hiddenRowAvailability")->property("text").toString(),
+                     QString("File missing or unreadable — not playable"));
+        QVERIFY(!item(window->contentItem(), "hiddenTrackRestoreButton")->isEnabled());
+
+        // Recreate file, rescan, refresh, and restore via UI button.
+        QVERIFY(writeSineWav(pathA, 440.0, 1.0));
+        backend.scanFolder(musicDir.path());
+        QTRY_VERIFY_WITH_TIMEOUT(!backend.exclusionsBusy(), 5000);
+        QVERIFY(QMetaObject::invokeMethod(refreshBtn, "click"));
+        QTRY_VERIFY(item(window->contentItem(), "hiddenTrackRestoreButton")->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(item(window->contentItem(), "hiddenTrackRestoreButton"), "click"));
+        QTRY_COMPARE(backend.hiddenTrackCount(), 0);
+        QCOMPARE(backend.totalTrackCount(), 2);
+        QTRY_VERIFY(item(window->contentItem(), "hiddenTracksEmptyLabel")->isVisible());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!hiddenDialog->property("opened").toBool());
+        QVERIFY(QMetaObject::invokeMethod(window, "selectView", Q_ARG(QVariant, QVariant(3))));
+        QTRY_VERIFY(!hasVisibleHiddenBadge());
+
+        // Verify Danish translations resolve cleanly.
+        QVERIFY(write(dir.path() + "/language", "da\n"));
+        Translator daTranslator(dir.path() + "/language");
+        QCOMPARE(daTranslator.translate("HideTrackDialog", "Hide track from library", nullptr, -1),
+                 QString("Skjul nummer fra biblioteket"));
+        QCOMPARE(daTranslator.translate("HiddenTracksDialog", "Hidden tracks", nullptr, -1),
+                 QString("Skjulte numre"));
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
 
     void databasePersistsSourcesAlbumsPlaylistsAndStableQueueIds() {
         QTemporaryDir dir;
@@ -3624,7 +4115,9 @@ private slots:
     void windowLoadsScansPlaysAndAnswersTheKeyboard() {
         QTemporaryDir dir;
         QTemporaryDir musicDir;
-        QVERIFY(writeSineWav(musicDir.filePath("sunrise.wav"), 440.0, 1.0));
+        // Use a 15-second fixture so real-time fakesink playback cannot hit EOS
+        // while the test exercises ~100 lines of UI and async Home assertions.
+        QVERIFY(writeSineWav(musicDir.filePath("sunrise.wav"), 440.0, 15.0));
 
         Translator translator(dir.path() + "/language");
         QCoreApplication::installTranslator(&translator);

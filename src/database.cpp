@@ -652,6 +652,16 @@ bool Database::migrate(QString *error) {
             return false;
         }
     }
+    if (version < 17) {
+        if (!exec("BEGIN IMMEDIATE;"
+                  "CREATE TABLE IF NOT EXISTS library_exclusions ("
+                  "path TEXT PRIMARY KEY NOT NULL, excluded_at INTEGER NOT NULL DEFAULT (unixepoch()));"
+                  "INSERT INTO schema_migrations(version) VALUES (17);"
+                  "COMMIT;", error)) {
+            exec("ROLLBACK;");
+            return false;
+        }
+    }
     return true;
 }
 
@@ -712,7 +722,9 @@ QVariantList Database::homeGenres(QString *error) const {
         if (error) *error = QStringLiteral("No database connection");
         return {};
     }
-    Stmt query(m_db, "SELECT genre, COUNT(*) AS n FROM tracks WHERE genre IS NOT NULL AND trim(genre) != '' "
+    Stmt query(m_db, "SELECT genre, COUNT(*) AS n FROM tracks "
+                     "WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path) "
+                     "AND genre IS NOT NULL AND trim(genre) != '' "
                      "GROUP BY genre ORDER BY n DESC, genre COLLATE NOCASE, genre LIMIT 12");
     QVariantList result;
     int rc = query.valid() ? query.step() : SQLITE_ERROR;
@@ -863,7 +875,7 @@ LibrarySource Database::reconcileSource(const QString &rootPath, const QVector<T
 
     if (!exec("DELETE FROM tracks WHERE NOT EXISTS ("
               "  SELECT 1 FROM source_tracks WHERE source_tracks.track_id = tracks.id"
-              ");",
+              ") AND NOT EXISTS (SELECT 1 FROM library_exclusions WHERE library_exclusions.path = tracks.path);",
               error)) {
         exec("ROLLBACK;");
         return result;
@@ -872,8 +884,10 @@ LibrarySource Database::reconcileSource(const QString &rootPath, const QVector<T
     {
         Stmt querySource(
             m_db,
-            "SELECT s.id, s.path, COUNT(st.track_id), s.last_scan_at "
+            "SELECT s.id, s.path, COUNT(t.id), s.last_scan_at "
             "FROM library_sources s LEFT JOIN source_tracks st ON st.source_id = s.id "
+            "LEFT JOIN tracks t ON t.id = st.track_id "
+            "  AND NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = t.path) "
             "WHERE s.id = ?1 GROUP BY s.id");
         querySource.bindInt64(1, sourceId);
         if (querySource.step() == SQLITE_ROW)
@@ -893,8 +907,10 @@ QVector<LibrarySource> Database::sources() const {
     if (!m_db)
         return out;
     Stmt s(m_db,
-           "SELECT s.id, s.path, COUNT(st.track_id), s.last_scan_at "
+           "SELECT s.id, s.path, COUNT(t.id), s.last_scan_at "
            "FROM library_sources s LEFT JOIN source_tracks st ON st.source_id = s.id "
+           "LEFT JOIN tracks t ON t.id = st.track_id "
+           "  AND NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = t.path) "
            "GROUP BY s.id ORDER BY s.added_at, s.id");
     while (s.valid() && s.step() == SQLITE_ROW)
         out.append(readSource(s));
@@ -908,8 +924,10 @@ LibrarySource Database::sourceById(qint64 id, bool *found) const {
     if (!m_db)
         return {};
     Stmt s(m_db,
-           "SELECT s.id, s.path, COUNT(st.track_id), s.last_scan_at "
+           "SELECT s.id, s.path, COUNT(t.id), s.last_scan_at "
            "FROM library_sources s LEFT JOIN source_tracks st ON st.source_id = s.id "
+           "LEFT JOIN tracks t ON t.id = st.track_id "
+           "  AND NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = t.path) "
            "WHERE s.id = ?1 GROUP BY s.id");
     s.bindInt64(1, id);
     if (s.valid() && s.step() == SQLITE_ROW) {
@@ -958,12 +976,178 @@ bool Database::removeSource(qint64 sourceId, QString *error) {
 
     if (!exec("DELETE FROM tracks WHERE NOT EXISTS ("
               "  SELECT 1 FROM source_tracks WHERE source_tracks.track_id = tracks.id"
-              "); COMMIT;",
+              ") AND NOT EXISTS (SELECT 1 FROM library_exclusions WHERE library_exclusions.path = tracks.path); COMMIT;",
               error)) {
         exec("ROLLBACK;");
         return false;
     }
     return true;
+}
+
+namespace {
+
+bool isCanonicalReadableFile(const QString &path) {
+    if (path.isEmpty())
+        return false;
+    const QFileInfo file(path);
+    return file.isFile() && file.isReadable() && file.canonicalFilePath() == path;
+}
+
+} // namespace
+
+bool Database::excludeTrack(qint64 trackId, QString *error) {
+    QMutexLocker lock(&m_mutex);
+    if (error)
+        error->clear();
+    if (!m_db) {
+        if (error)
+            *error = QStringLiteral("No database connection");
+        return false;
+    }
+    if (trackId <= 0) {
+        if (error)
+            *error = QStringLiteral("Track not found");
+        return false;
+    }
+    if (!exec("BEGIN IMMEDIATE;", error))
+        return false;
+    Stmt insert(m_db, "INSERT INTO library_exclusions(path) "
+                      "SELECT path FROM tracks WHERE id = ?1 "
+                      "ON CONFLICT(path) DO NOTHING");
+    if (!insert.valid()) {
+        if (error)
+            *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+        exec("ROLLBACK;");
+        return false;
+    }
+    insert.bindInt64(1, trackId);
+    if (insert.step() != SQLITE_DONE) {
+        if (error)
+            *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+        exec("ROLLBACK;");
+        return false;
+    }
+    // An already-excluded track is a successful no-op, but an unknown ID
+    // must not be reported as a successful hide.
+    Stmt check(m_db, "SELECT 1 FROM tracks t JOIN library_exclusions e ON e.path = t.path WHERE t.id = ?1");
+    if (!check.valid()) {
+        if (error)
+            *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+        exec("ROLLBACK;");
+        return false;
+    }
+    check.bindInt64(1, trackId);
+    if (check.step() != SQLITE_ROW) {
+        if (error)
+            *error = QStringLiteral("Track not found");
+        exec("ROLLBACK;");
+        return false;
+    }
+    if (!exec("COMMIT;", error)) {
+        exec("ROLLBACK;");
+        return false;
+    }
+    return true;
+}
+
+bool Database::restoreExcludedTrack(qint64 trackId, QString *error) {
+    QMutexLocker lock(&m_mutex);
+    if (error)
+        error->clear();
+    if (!m_db) {
+        if (error)
+            *error = QStringLiteral("No database connection");
+        return false;
+    }
+    if (!exec("BEGIN IMMEDIATE;", error))
+        return false;
+    Stmt query(m_db, "SELECT t.path, EXISTS(SELECT 1 FROM source_tracks s WHERE s.track_id = t.id) "
+                     "FROM tracks t JOIN library_exclusions e ON e.path = t.path WHERE t.id = ?1");
+    if (!query.valid()) {
+        if (error)
+            *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+        exec("ROLLBACK;");
+        return false;
+    }
+    query.bindInt64(1, trackId);
+    if (query.step() != SQLITE_ROW) {
+        if (error)
+            *error = QStringLiteral("Excluded track not found");
+        exec("ROLLBACK;");
+        return false;
+    }
+    const QString path = query.colText(0);
+    const bool hasSource = query.colInt(1) != 0;
+    const bool fileAvailable = isCanonicalReadableFile(path);
+    if (!fileAvailable) {
+        if (error)
+            *error = QStringLiteral("Audio file is missing or unreadable; the track remains hidden");
+        exec("ROLLBACK;");
+        return false;
+    }
+    if (!hasSource) {
+        if (error)
+            *error = QStringLiteral("No library folder currently contains this track; the track remains hidden");
+        exec("ROLLBACK;");
+        return false;
+    }
+    Stmt remove(m_db, "DELETE FROM library_exclusions WHERE path = ?1");
+    if (!remove.valid()) {
+        if (error)
+            *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+        exec("ROLLBACK;");
+        return false;
+    }
+    remove.bindText(1, path);
+    if (remove.step() != SQLITE_DONE || !exec("COMMIT;", error)) {
+        if (error && error->isEmpty())
+            *error = QString::fromUtf8(sqlite3_errmsg(m_db));
+        exec("ROLLBACK;");
+        return false;
+    }
+    return true;
+}
+
+QSet<qint64> Database::excludedTrackIds() const {
+    QMutexLocker lock(&m_mutex);
+    QSet<qint64> ids;
+    if (!m_db)
+        return ids;
+    Stmt s(m_db, "SELECT t.id FROM tracks t JOIN library_exclusions e ON e.path = t.path");
+    while (s.valid() && s.step() == SQLITE_ROW)
+        ids.insert(s.colInt64(0));
+    return ids;
+}
+
+QVector<ExcludedTrack> Database::excludedTracks() const {
+    QMutexLocker lock(&m_mutex);
+    QVector<ExcludedTrack> out;
+    if (!m_db)
+        return out;
+    const QByteArray sql =
+        QByteArray("SELECT ") + kJoinedTrackColumns
+        + ", e.excluded_at, EXISTS(SELECT 1 FROM source_tracks s WHERE s.track_id = t.id) "
+          "FROM library_exclusions e JOIN tracks t ON t.path = e.path "
+          "ORDER BY e.excluded_at DESC, lower(t.title), t.id";
+    Stmt s(m_db, sql.constData());
+    while (s.valid() && s.step() == SQLITE_ROW) {
+        ExcludedTrack entry;
+        entry.track = readTrack(s, 0);
+        entry.excludedAt = s.colInt64(18);
+        entry.hasSource = s.colInt(19) != 0;
+        entry.fileAvailable = isCanonicalReadableFile(entry.track.path);
+        out.append(std::move(entry));
+    }
+    return out;
+}
+
+bool Database::isTrackExcluded(qint64 trackId) const {
+    QMutexLocker lock(&m_mutex);
+    if (!m_db || trackId <= 0)
+        return false;
+    Stmt s(m_db, "SELECT 1 FROM tracks t JOIN library_exclusions e ON e.path = t.path WHERE t.id = ?1");
+    s.bindInt64(1, trackId);
+    return s.valid() && s.step() == SQLITE_ROW;
 }
 
 QStringList Database::readLegacySourcePaths(const QString &legacyDbPath) const {
@@ -993,7 +1177,8 @@ int Database::trackCount() const {
     QMutexLocker lock(&m_mutex);
     if (!m_db)
         return 0;
-    Stmt s(m_db, "SELECT COUNT(*) FROM tracks");
+    Stmt s(m_db, "SELECT COUNT(*) FROM tracks WHERE NOT EXISTS "
+                 "(SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path)");
     return (s.valid() && s.step() == SQLITE_ROW) ? s.colInt(0) : 0;
 }
 
@@ -1003,12 +1188,15 @@ QVector<Track> Database::allTracks(const QString &sortBy, bool ascending) const 
     if (!m_db)
         return out;
     {
-        Stmt c(m_db, "SELECT COUNT(*) FROM tracks");
+        Stmt c(m_db, "SELECT COUNT(*) FROM tracks WHERE NOT EXISTS "
+                     "(SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path)");
         if (c.valid() && c.step() == SQLITE_ROW)
             out.reserve(c.colInt(0));
     }
     const QByteArray sql =
-        QByteArray("SELECT ") + kTrackColumns + " FROM tracks ORDER BY " + trackOrderClause(sortBy, ascending);
+        QByteArray("SELECT ") + kTrackColumns
+        + " FROM tracks WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path) ORDER BY "
+        + trackOrderClause(sortBy, ascending);
     Stmt s(m_db, sql.constData());
     while (s.valid() && s.step() == SQLITE_ROW)
         out.append(readTrack(s));
@@ -1021,7 +1209,8 @@ QVector<Track> Database::filteredTracks(const QString &genre, const QString &sou
     QVector<Track> out;
     if (!m_db)
         return out;
-    QByteArray sql = QByteArray("SELECT ") + kTrackColumns + " FROM tracks WHERE 1";
+    QByteArray sql = QByteArray("SELECT ") + kTrackColumns
+                     + " FROM tracks WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path)";
     if (!genre.isEmpty())
         sql += " AND genre = ?1";
     if (!sourcePath.isEmpty())
@@ -1037,6 +1226,7 @@ QVector<Track> Database::filteredTracks(const QString &genre, const QString &sou
     else if (filter == QStringLiteral("duplicates"))
         sql += " AND (lower(title), lower(COALESCE(artist, ''))) IN ("
                "SELECT lower(title), lower(COALESCE(artist, '')) FROM tracks "
+               "WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path) "
                "GROUP BY lower(title), lower(COALESCE(artist, '')) HAVING COUNT(*) > 1)"
                " ORDER BY lower(title), lower(COALESCE(artist, '')), bitrate DESC, id";
     else
@@ -1095,7 +1285,7 @@ QVector<Album> Database::albums() const {
     const QByteArray sql =
         QByteArray("SELECT ") + kAlbumTitleExpr + ", " + kAlbumArtistExpr
         + ", COUNT(*), COALESCE(SUM(duration_seconds), 0), MIN(artwork_path), MIN(artwork_accent) "
-          "FROM tracks GROUP BY "
+          "FROM tracks WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path) GROUP BY "
         + kAlbumTitleExpr + ", " + kAlbumArtistExpr + " ORDER BY lower(" + kAlbumTitleExpr + "), lower("
         + kAlbumArtistExpr + ")";
     Stmt s(m_db, sql.constData());
@@ -1114,13 +1304,14 @@ QVector<Album> Database::homeRecommendationAlbums(bool favorites, int limit, QSt
         return out;
     }
     const QByteArray seeds = QByteArray("SELECT ") + kAlbumArtistExpr
-        + " FROM tracks JOIN favorites ON favorites.track_id = tracks.id WHERE trim(" + kAlbumTitleExpr
+        + " FROM tracks JOIN favorites ON favorites.track_id = tracks.id WHERE NOT EXISTS "
+          "(SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path) AND trim(" + kAlbumTitleExpr
         + ") <> '' AND trim(" + kAlbumTitleExpr + ") <> 'Unknown album' COLLATE NOCASE AND trim("
         + kAlbumArtistExpr + ") <> '' AND trim(" + kAlbumArtistExpr
         + ") <> 'Unknown artist' COLLATE NOCASE";
     const QByteArray sql = QByteArray("SELECT ") + kAlbumTitleExpr + ", " + kAlbumArtistExpr
         + ", COUNT(*), COALESCE(SUM(duration_seconds), 0), MIN(artwork_path), MIN(artwork_accent) "
-          "FROM tracks WHERE trim(" + kAlbumTitleExpr + ") <> '' AND trim(" + kAlbumArtistExpr
+          "FROM tracks WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path) AND trim(" + kAlbumTitleExpr + ") <> '' AND trim(" + kAlbumArtistExpr
         + ") <> '' AND trim(" + kAlbumTitleExpr + ") <> 'Unknown album' COLLATE NOCASE AND trim("
         + kAlbumArtistExpr + ") <> 'Unknown artist' COLLATE NOCASE "
         + (suggestions ? QByteArray("AND ") + kAlbumArtistExpr + " IN (" + seeds + ") " : QByteArray())
@@ -1167,7 +1358,7 @@ QVector<Album> Database::albumsMissingArtwork() const {
     const QByteArray sql =
         QByteArray("SELECT ") + kAlbumTitleExpr + ", " + kAlbumArtistExpr
         + ", COUNT(*), COALESCE(SUM(duration_seconds), 0), MIN(artwork_path), MIN(artwork_accent) "
-          "FROM tracks GROUP BY "
+          "FROM tracks WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path) GROUP BY "
         + kAlbumTitleExpr + ", " + kAlbumArtistExpr + " HAVING MIN(artwork_path) IS NULL ORDER BY lower("
         + kAlbumTitleExpr + ")";
     Stmt s(m_db, sql.constData());
@@ -1183,8 +1374,9 @@ QVector<Track> Database::tracksNeedingAlbumMetadata() const {
         return out;
     const QByteArray sql =
         QByteArray("SELECT ") + kTrackColumns
-        + " FROM tracks WHERE album IS NULL OR trim(album) = '' OR album = 'Unknown album' "
-          "OR artist IS NULL OR trim(artist) = '' OR artist = 'Unknown artist' "
+        + " FROM tracks WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path) AND "
+          "(album IS NULL OR trim(album) = '' OR album = 'Unknown album' "
+          "OR artist IS NULL OR trim(artist) = '' OR artist = 'Unknown artist') "
           "ORDER BY lower(title), id";
     Stmt s(m_db, sql.constData());
     while (s.valid() && s.step() == SQLITE_ROW)
@@ -1200,8 +1392,8 @@ QVector<Album> Database::artistAlbums(const QString &artist) const {
     const QByteArray sql =
         QByteArray("SELECT ") + kAlbumTitleExpr + ", " + kAlbumArtistExpr
         + ", COUNT(*), COALESCE(SUM(duration_seconds), 0), MIN(artwork_path), MIN(artwork_accent) "
-          "FROM tracks WHERE "
-        + kAlbumArtistExpr + " = ?1 OR COALESCE(NULLIF(artist, ''), 'Unknown artist') = ?1 GROUP BY "
+          "FROM tracks WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path) AND ("
+        + kAlbumArtistExpr + " = ?1 OR COALESCE(NULLIF(artist, ''), 'Unknown artist') = ?1) GROUP BY "
         + kAlbumTitleExpr + ", " + kAlbumArtistExpr + " ORDER BY lower(" + kAlbumTitleExpr + ")";
     Stmt s(m_db, sql.constData());
     s.bindText(1, artist);
@@ -1217,7 +1409,8 @@ QVector<Artist> Database::artists() const {
         return out;
     const QByteArray sql =
         QByteArray("SELECT ") + kAlbumArtistExpr + ", COUNT(DISTINCT " + kAlbumTitleExpr
-        + "), COUNT(*) FROM tracks GROUP BY " + kAlbumArtistExpr + " ORDER BY lower(" + kAlbumArtistExpr + ")";
+        + "), COUNT(*) FROM tracks WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path) GROUP BY "
+        + kAlbumArtistExpr + " ORDER BY lower(" + kAlbumArtistExpr + ")";
     Stmt s(m_db, sql.constData());
     while (s.valid() && s.step() == SQLITE_ROW)
         out.append(readArtist(s));
@@ -1230,7 +1423,8 @@ QVector<Track> Database::albumTracks(const QString &title, const QString &artist
     if (!m_db)
         return out;
     const QByteArray sql =
-        QByteArray("SELECT ") + kTrackColumns + " FROM tracks WHERE " + kAlbumTitleExpr + " = ?1 AND "
+        QByteArray("SELECT ") + kTrackColumns + " FROM tracks WHERE NOT EXISTS "
+        "(SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path) AND " + kAlbumTitleExpr + " = ?1 AND "
         + kAlbumArtistExpr
         + " = ?2 ORDER BY CASE WHEN disc_number > 0 THEN disc_number ELSE 9999 END, "
           "CASE WHEN track_number > 0 THEN track_number ELSE 9999 END, lower(title), id";
@@ -1248,8 +1442,9 @@ QVector<Track> Database::artistTracks(const QString &artist) const {
     if (!m_db)
         return out;
     const QByteArray sql =
-        QByteArray("SELECT ") + kTrackColumns + " FROM tracks WHERE " + kAlbumArtistExpr
-        + " = ?1 OR COALESCE(NULLIF(artist, ''), 'Unknown artist') = ?1 "
+        QByteArray("SELECT ") + kTrackColumns + " FROM tracks WHERE NOT EXISTS "
+        "(SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path) AND (" + kAlbumArtistExpr
+        + " = ?1 OR COALESCE(NULLIF(artist, ''), 'Unknown artist') = ?1) "
           "ORDER BY lower(COALESCE(album, '')), "
           "CASE WHEN disc_number > 0 THEN disc_number ELSE 9999 END, "
           "CASE WHEN track_number > 0 THEN track_number ELSE 9999 END, lower(title), id";
@@ -1276,8 +1471,9 @@ SearchResults Database::search(const QString &query) const {
     {
         const QByteArray sql =
             QByteArray("SELECT ") + kTrackColumns
-            + " FROM tracks WHERE title LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE "
-              "OR album_artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR album_artist_override LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR album LIKE ?1 ESCAPE '\\' COLLATE NOCASE "
+            + " FROM tracks WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path) AND "
+              "(title LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE "
+              "OR album_artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR album_artist_override LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR album LIKE ?1 ESCAPE '\\' COLLATE NOCASE) "
               "ORDER BY title COLLATE NOCASE LIMIT 80";
         Stmt s(m_db, sql.constData());
         s.bindText(1, needle);
@@ -1288,7 +1484,7 @@ SearchResults Database::search(const QString &query) const {
         const QByteArray sql =
             QByteArray("SELECT ") + kAlbumTitleExpr + ", " + kAlbumArtistExpr
             + ", COUNT(*), COALESCE(SUM(duration_seconds), 0), MIN(artwork_path), MIN(artwork_accent) "
-              "FROM tracks GROUP BY "
+              "FROM tracks WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path) GROUP BY "
             + kAlbumTitleExpr + ", " + kAlbumArtistExpr
             + " HAVING MAX(CASE WHEN album LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE "
               "OR album_artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR album_artist_override LIKE ?1 ESCAPE '\\' COLLATE NOCASE "
@@ -1301,7 +1497,7 @@ SearchResults Database::search(const QString &query) const {
     {
         const QByteArray sql =
             QByteArray("SELECT ") + kAlbumArtistExpr + ", COUNT(DISTINCT " + kAlbumTitleExpr
-            + "), COUNT(*) FROM tracks GROUP BY "
+            + "), COUNT(*) FROM tracks WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path) GROUP BY "
             + kAlbumArtistExpr
             + " HAVING MAX(CASE WHEN artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR album_artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE "
               "OR album_artist_override LIKE ?1 ESCAPE '\\' COLLATE NOCASE THEN 1 ELSE 0 END) = 1 ORDER BY "
@@ -1326,9 +1522,11 @@ static QVector<AlbumGroupingSuggestion> groupingSuggestions(sqlite3 *db, int lim
     limit = qMin(limit, 100);
     Stmt query(db, targetAlbum
         ? "SELECT id, album, artist, album_artist, album_artist_override, title, path, year, disc_number, track_number FROM tracks "
-          "WHERE album = ?1 COLLATE NOCASE AND album = ?1 COLLATE BINARY ORDER BY album COLLATE BINARY, id"
+          "WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path) "
+          "AND album = ?1 COLLATE NOCASE AND album = ?1 COLLATE BINARY ORDER BY album COLLATE BINARY, id"
         : "SELECT id, album, artist, album_artist, album_artist_override, title, path, year, disc_number, track_number FROM tracks "
-          "WHERE album IS NOT NULL AND album <> '' ORDER BY album COLLATE BINARY, id");
+          "WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path) "
+          "AND album IS NOT NULL AND album <> '' ORDER BY album COLLATE BINARY, id");
     if (!query.valid()) {
         if (error) *error = QString::fromUtf8(sqlite3_errmsg(db));
         return {};
@@ -2259,7 +2457,8 @@ QVector<Track> Database::recentlyPlayedTracks(int limit, QString *error) const {
     }
     const QByteArray sql =
         QByteArray("SELECT ") + kTrackColumns
-        + " FROM tracks WHERE last_played_at IS NOT NULL ORDER BY last_played_at DESC, id LIMIT ?1";
+        + " FROM tracks WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path)"
+          " AND last_played_at IS NOT NULL ORDER BY last_played_at DESC, id LIMIT ?1";
     Stmt s(m_db, sql.constData());
     int rc = s.valid() ? sqlite3_bind_int(s.get(), 1, qMax(1, limit)) : sqlite3_errcode(m_db);
     while (rc == SQLITE_OK && (rc = s.step()) == SQLITE_ROW) {
@@ -2352,7 +2551,8 @@ QVector<Track> Database::mostPlayedTracks(int limit) const {
         return out;
     const QByteArray sql =
         QByteArray("SELECT ") + kTrackColumns
-        + " FROM tracks WHERE play_count > 0 ORDER BY play_count DESC, last_played_at DESC, lower(title) LIMIT ?1";
+        + " FROM tracks WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path)"
+          " AND play_count > 0 ORDER BY play_count DESC, last_played_at DESC, lower(title) LIMIT ?1";
     Stmt s(m_db, sql.constData());
     s.bindInt(1, qMax(1, limit));
     while (s.valid() && s.step() == SQLITE_ROW)
@@ -2388,7 +2588,8 @@ QVector<Track> Database::recentlyAddedTracksForPeriod(const QString &period, con
     else if (period == QStringLiteral("month"))
         start = QDate(start.year(), start.month(), 1);
     const QByteArray sql = QByteArray("SELECT ") + kTrackColumns
-        + " FROM tracks WHERE added_at IS NOT NULL"
+        + " FROM tracks WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path)"
+          " AND added_at IS NOT NULL"
         + (all ? "" : " AND added_at >= ?2 AND added_at <= ?3")
         + " ORDER BY added_at DESC, id DESC LIMIT ?1";
     Stmt s(m_db, sql.constData());
@@ -2416,8 +2617,10 @@ QVector<Track> Database::duplicateTracks() const {
         return out;
     const QByteArray sql =
         QByteArray("SELECT ") + kTrackColumns
-        + " FROM tracks WHERE (lower(title), lower(COALESCE(artist, ''))) IN ("
+        + " FROM tracks WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path)"
+          " AND (lower(title), lower(COALESCE(artist, ''))) IN ("
           "  SELECT lower(title), lower(COALESCE(artist, '')) FROM tracks "
+          "  WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path)"
           "  GROUP BY lower(title), lower(COALESCE(artist, '')) HAVING COUNT(*) > 1"
           ") ORDER BY lower(title), lower(COALESCE(artist, '')), bitrate DESC, id";
     Stmt s(m_db, sql.constData());

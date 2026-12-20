@@ -30,6 +30,7 @@ void LibraryWatcher::setSources(const QVector<LibrarySource> &sources) {
     m_sources = std::move(nextSources);
     m_pending.clear();
     m_debounce.stop();
+    emit pendingChanged();
 
     const QStringList roots = m_sources.values();
     if (!roots.isEmpty())
@@ -74,13 +75,16 @@ void LibraryWatcher::onDirectoryChanged(const QString &path) {
         for (const QFileInfo &sub : dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Readable))
             m_watcher.addPath(sub.absoluteFilePath());
     }
-    if (!m_pending.isEmpty())
+    if (!m_pending.isEmpty()) {
         m_debounce.start();
+        emit pendingChanged();
+    }
 }
 
 void LibraryWatcher::flushPending() {
     const QSet<qint64> changed = std::move(m_pending);
     m_pending.clear();
+    emit pendingChanged();
     for (qint64 sourceId : changed)
         emit sourceChanged(sourceId);
 }

@@ -156,6 +156,10 @@ Backend::Backend(const QString &dataDir, bool useFakeAudio, bool enableMpris, Fi
     });
     connect(this, &Backend::homeHistoryChanged, this, invalidateHome);
     connect(this, &Backend::homePreferencesChanged, this, invalidateHome);
+    connect(this, &Backend::busyChanged, this, &Backend::exclusionsBusyChanged);
+    connect(this, &Backend::youtubeImportChanged, this, &Backend::exclusionsBusyChanged);
+    connect(this, &Backend::albumGroupingApprovalChanged, this, &Backend::exclusionsBusyChanged);
+    connect(&m_watcher, &LibraryWatcher::pendingChanged, this, &Backend::exclusionsBusyChanged);
     m_homeCalendarTimer.setObjectName(QStringLiteral("homeCalendarTimer"));
     m_homeCalendarTimer.setInterval(60000);
     connect(&m_homeCalendarTimer, &QTimer::timeout, this, &Backend::checkHomeCalendar);
@@ -988,6 +992,13 @@ void Backend::reloadLibrary() {
     m_searchTracksModel.setFavoriteIds(m_favoriteIds);
     m_favoritesModel.setFavoriteIds(m_favoriteIds, false);
 
+    m_hiddenIds = m_database.excludedTrackIds();
+    m_tracksModel.setHiddenIds(m_hiddenIds, false);
+    m_detailTracksModel.setHiddenIds(m_hiddenIds);
+    m_playlistTracksModel.setHiddenIds(m_hiddenIds);
+    m_searchTracksModel.setHiddenIds(m_hiddenIds);
+    m_favoritesModel.setHiddenIds(m_hiddenIds, false);
+
     // Avoid duplicate full-table scan: reuse allTracks() directly when showing unfiltered "all".
     if (m_smartFilter == QStringLiteral("all") && m_activeSourceId == 0) {
         QVector<Track> full = m_database.allTracks(m_trackSortBy, m_trackSortAscending);
@@ -1025,7 +1036,130 @@ void Backend::reloadLibrary() {
     if (searchActive())
         executeSearch();
 
+    reloadHiddenTracks();
     emit libraryChanged();
+}
+
+void Backend::reloadHiddenTracks() {
+    const QVector<ExcludedTrack> excluded = m_database.excludedTracks();
+    QVariantList rows;
+    rows.reserve(excluded.size());
+    for (const ExcludedTrack &entry : excluded) {
+        rows.append(QVariantMap{
+            {QStringLiteral("trackId"), entry.track.id},
+            {QStringLiteral("title"), entry.track.title},
+            {QStringLiteral("artist"), entry.track.artist},
+            {QStringLiteral("album"), entry.track.album},
+            {QStringLiteral("path"), entry.track.path},
+            {QStringLiteral("excludedAt"), entry.excludedAt},
+            {QStringLiteral("hasSource"), entry.hasSource},
+            {QStringLiteral("fileAvailable"), entry.fileAvailable},
+            {QStringLiteral("restorable"), entry.restorable()},
+            {QStringLiteral("status"), entry.availabilityStatus()},
+        });
+    }
+    m_hiddenTracks = std::move(rows);
+    emit hiddenTracksChanged();
+}
+
+QString Backend::exclusionsBusyReason() const {
+    if (m_youtubeImporting || m_youtubeProcess.state() != QProcess::NotRunning)
+        return tr("Wait for the current import to finish before hiding or restoring tracks.");
+    if (m_scanning || !m_pendingScans.isEmpty() || m_scanWatcher.isRunning() || m_watcher.hasPendingChanges())
+        return tr("Wait for the current library scan to finish before hiding or restoring tracks.");
+    if (m_albumGroupingApprovalState == QStringLiteral("running"))
+        return tr("Wait for the album grouping change to finish.");
+    return {};
+}
+
+bool Backend::exclusionsBusy() const {
+    return !exclusionsBusyReason().isEmpty();
+}
+
+QVariantMap Backend::hideTrackPreview(qint64 trackId) const {
+    bool found = false;
+    const Track track = m_database.trackById(trackId, &found);
+    if (!found)
+        return {{QStringLiteral("error"), tr("Track not found.")}};
+    const QString busyReason = exclusionsBusyReason();
+    bool inQueue = false;
+    for (const QueueItem &item : m_queue) {
+        if (item.track.id == trackId) {
+            inQueue = true;
+            break;
+        }
+    }
+    return {
+        {QStringLiteral("trackId"), track.id},
+        {QStringLiteral("title"), track.title},
+        {QStringLiteral("artist"), track.artist},
+        {QStringLiteral("album"), track.album},
+        {QStringLiteral("path"), track.path},
+        {QStringLiteral("hidden"), m_hiddenIds.contains(track.id)},
+        {QStringLiteral("inFavorites"), m_favoriteIds.contains(track.id)},
+        {QStringLiteral("inQueue"), inQueue},
+        {QStringLiteral("busy"), !busyReason.isEmpty()},
+        {QStringLiteral("busyReason"), busyReason},
+    };
+}
+
+bool Backend::hideTrackFromLibrary(qint64 trackId) {
+    const QString busyReason = exclusionsBusyReason();
+    if (!busyReason.isEmpty()) {
+        setError(busyReason);
+        return false;
+    }
+    QString err;
+    if (!m_database.excludeTrack(trackId, &err)) {
+        setError(err);
+        return false;
+    }
+    if (!m_selectedAlbumTitle.isEmpty() && m_database.albumTracks(m_selectedAlbumTitle, m_selectedAlbumArtist).isEmpty())
+        closeAlbum();
+    if (!m_selectedArtistName.isEmpty() && m_database.artistTracks(m_selectedArtistName).isEmpty()
+        && m_database.artistAlbums(m_selectedArtistName).isEmpty())
+        closeArtist();
+    // Preserve in-memory queue and active playback; reloadLibrary() refreshes
+    // library views, hidden-state indicators, and invalidates Home/grouping snapshots.
+    reloadLibrary();
+    clearError();
+    setStatus(tr("Track hidden from library."));
+    return true;
+}
+
+bool Backend::restoreHiddenTrack(qint64 trackId) {
+    const QString busyReason = exclusionsBusyReason();
+    if (!busyReason.isEmpty()) {
+        setError(busyReason);
+        return false;
+    }
+    QString err;
+    if (!m_database.restoreExcludedTrack(trackId, &err)) {
+        reloadHiddenTracks();
+        if (err.startsWith(QStringLiteral("Audio file is missing")))
+            setError(tr("This audio file is missing or unreadable. The track remains hidden."));
+        else if (err.startsWith(QStringLiteral("No library folder")))
+            setError(tr("No library folder currently contains this track. Add or rescan its folder first."));
+        else if (err == QStringLiteral("Excluded track not found"))
+            setError(tr("That hidden track was not found."));
+        else
+            setError(err);
+        return false;
+    }
+    reloadLibrary();
+    clearError();
+    setStatus(tr("Track restored to library."));
+    return true;
+}
+
+void Backend::refreshHiddenTracks() {
+    m_hiddenIds = m_database.excludedTrackIds();
+    m_tracksModel.setHiddenIds(m_hiddenIds);
+    m_detailTracksModel.setHiddenIds(m_hiddenIds);
+    m_playlistTracksModel.setHiddenIds(m_hiddenIds);
+    m_searchTracksModel.setHiddenIds(m_hiddenIds);
+    m_favoritesModel.setHiddenIds(m_hiddenIds);
+    reloadHiddenTracks();
 }
 
 void Backend::reloadTracksModel() {

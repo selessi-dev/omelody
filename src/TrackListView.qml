@@ -281,6 +281,7 @@ Item {
                 required property string artworkUrl
                 required property string artworkAccent
                 required property bool favorite
+                required property bool hidden
 
                 readonly property bool isCurrent: trackId === root.currentTrackId
                 readonly property bool selected: root.selectedIds.indexOf(trackId) >= 0
@@ -479,13 +480,41 @@ Item {
                                 Layout.fillWidth: true
                                 spacing: 2
 
-                                Label {
+                                RowLayout {
                                     Layout.fillWidth: true
-                                    text: rowItem.title
-                                    font.pixelSize: 13
-                                    font.bold: rowItem.isCurrent
-                                    color: rowItem.isCurrent ? root.appAccent : root.appForeground
-                                    elide: Text.ElideRight
+                                    spacing: 6
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: rowItem.title
+                                        font.pixelSize: 13
+                                        font.bold: rowItem.isCurrent
+                                        color: rowItem.isCurrent ? root.appAccent : root.appForeground
+                                        elide: Text.ElideRight
+                                    }
+
+                                    Rectangle {
+                                        objectName: "hiddenTrackBadge"
+                                        visible: rowItem.hidden
+                                        Layout.alignment: Qt.AlignVCenter
+                                        implicitWidth: hiddenBadgeLabel.implicitWidth + 12
+                                        implicitHeight: 18
+                                        radius: 9
+                                        color: Qt.alpha(root.appAccent, root.appLight ? 0.14 : 0.22)
+                                        border.color: Qt.alpha(root.appAccent, 0.55)
+                                        border.width: 1
+                                        Accessible.role: Accessible.StaticText
+                                        Accessible.name: qsTr("Hidden from library")
+
+                                        Label {
+                                            id: hiddenBadgeLabel
+                                            anchors.centerIn: parent
+                                            text: qsTr("Hidden from library")
+                                            font.pixelSize: 10
+                                            font.bold: true
+                                            color: root.appForeground
+                                        }
+                                    }
                                 }
                                 Label {
                                     Layout.fillWidth: true
