@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import Omelody 1.0
 
 // YouTube Music-inspired expandable Now Playing + Stylized Queue sheet that rises from the bottom player bar.
 Rectangle {
@@ -18,9 +19,12 @@ Rectangle {
     property bool appLight: theme.light
     property bool compactLayout: false
     property int activeTab: 0 // 0 = Up next, 1 = Lyrics
+    property bool visualizerMode: false
+    property bool windowActive: true
 
     signal closeRequested()
     signal openEqRequested()
+    signal openFullscreenVisualizerRequested()
     signal openInfoRequested(real trackId)
     signal openArtistRequested(string artist)
     signal openAlbumRequested(string title, string artist)
@@ -139,6 +143,62 @@ Rectangle {
 
             Item { Layout.fillWidth: true }
 
+            // Segmented stage selector: Artwork | Visualizer (synced with V shortcut)
+            Rectangle {
+                radius: 15
+                color: Qt.alpha(root.appForeground, 0.06)
+                border.width: 1
+                border.color: root.borderColor
+                implicitWidth: npStageSegRow.implicitWidth + 4
+                implicitHeight: 30
+
+                RowLayout {
+                    id: npStageSegRow
+                    anchors.centerIn: parent
+                    spacing: 2
+
+                    SleekButton {
+                        objectName: "nowPlayingArtBtn"
+                        variant: "pill"
+                        iconName: "disc"
+                        iconSize: 12
+                        text: qsTr("Artwork")
+                        active: !root.visualizerMode
+                        implicitHeight: 26
+                        fontSize: 11
+                        horizontalPadding: 10
+                        focusPolicy: Qt.TabFocus
+                        activeFocusOnTab: true
+                        accentColor: root.appAccent
+                        accentForeground: root.appAccentForeground
+                        foregroundColor: root.appForeground
+                        mutedColor: root.mutedColor
+                        reducedMotion: backend.reducedMotion
+                        onClicked: root.visualizerMode = false
+                    }
+
+                    SleekButton {
+                        objectName: "nowPlayingVizBtn"
+                        variant: "pill"
+                        iconName: "waveform"
+                        iconSize: 12
+                        text: qsTr("Visualizer")
+                        active: root.visualizerMode
+                        implicitHeight: 26
+                        fontSize: 11
+                        horizontalPadding: 10
+                        focusPolicy: Qt.TabFocus
+                        activeFocusOnTab: true
+                        accentColor: root.appAccent
+                        accentForeground: root.appAccentForeground
+                        foregroundColor: root.appForeground
+                        mutedColor: root.mutedColor
+                        reducedMotion: backend.reducedMotion
+                        onClicked: root.visualizerMode = true
+                    }
+                }
+            }
+
             SleekButton {
                 text: qsTr("Equalizer")
                 iconName: "eq"
@@ -201,37 +261,177 @@ Rectangle {
 
                 Item { Layout.fillHeight: root.width >= 760 }
 
-                CoverArt {
-                    id: heroArt
+                // Left focal stage: smooth crossfade between Hero Album Art and live Visualizer
+                Item {
+                    id: heroStageBox
                     Layout.alignment: Qt.AlignHCenter
                     readonly property real artSize: root.width >= 760
-                        ? Math.max(200, Math.min(360, root.height - 230, root.width * 0.36))
+                        ? Math.max(200, Math.min(360, root.height - 240, root.width * 0.38))
                         : Math.max(150, Math.min(220, root.height * 0.28))
-                    Layout.preferredWidth: artSize
+                    Layout.preferredWidth: root.visualizerMode
+                        ? (root.width >= 760 ? Math.max(artSize, Math.min(520, root.width * 0.44)) : Math.min(460, root.width - 40))
+                        : artSize
                     Layout.preferredHeight: artSize
-                    artworkUrl: backend.currentArtworkUrl
-                    accentColor: backend.currentArtworkAccent
-                    fallbackAccent: root.appAccent
-                    cornerRadius: 14
-                    glyphSize: 64
-                    decodeSize: 512
 
-                    MouseArea {
+                    Behavior on Layout.preferredWidth {
+                        NumberAnimation {
+                            duration: backend.reducedMotion ? 0 : 180
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+
+                    CoverArt {
+                        id: heroArt
+                        objectName: "nowPlayingCoverArt"
                         anchors.fill: parent
-                        acceptedButtons: Qt.RightButton
-                        onClicked: root.contextMenuRequested()
+                        opacity: root.visualizerMode ? 0.0 : 1.0
+                        visible: opacity > 0.01
+                        artworkUrl: backend.currentArtworkUrl
+                        accentColor: backend.currentArtworkAccent
+                        fallbackAccent: root.appAccent
+                        cornerRadius: 14
+                        glyphSize: 64
+                        decodeSize: 512
+
+                        Behavior on opacity {
+                            NumberAnimation { duration: backend.reducedMotion ? 0 : 180; easing.type: Easing.OutCubic }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Qt.RightButton
+                            onClicked: root.contextMenuRequested()
+                        }
+                    }
+
+                    Rectangle {
+                        id: npVizFrame
+                        objectName: "nowPlayingVisualizerFrame"
+                        anchors.fill: parent
+                        opacity: root.visualizerMode ? 1.0 : 0.0
+                        visible: opacity > 0.01
+                        radius: 14
+                        clip: true
+                        color: root.appBackground
+                        border.width: 1
+                        border.color: Qt.alpha(npVisualizer.primaryColor, 0.44)
+
+                        Behavior on opacity {
+                            NumberAnimation { duration: backend.reducedMotion ? 0 : 180; easing.type: Easing.OutCubic }
+                        }
+
+                        VisualizerView {
+                            id: npVisualizer
+                            objectName: "nowPlayingVisualizer"
+                            anchors.fill: parent
+                            engine: backend.audioEngine
+                            accent: backend.visualizerPalette === "theme"
+                                    ? root.appAccent
+                                    : root.heroAccent
+                            background: root.appBackground
+                            mode: backend.visualizerMode
+                            reducedMotion: backend.reducedMotion
+                            colorPalette: backend.visualizerPalette
+                            customColor: backend.visualizerCustomColor
+                            sensitivity: backend.visualizerSensitivity
+                            barStyle: backend.visualizerBarStyle
+                            peakCaps: backend.visualizerPeakCaps
+                            showGrid: backend.visualizerShowGrid
+                            bloomSpin: backend.visualizerBloomSpin
+                            trackTitle: backend.hasCurrentTrack ? backend.currentTitle : ""
+                            trackArtist: backend.hasCurrentTrack ? backend.currentArtist : ""
+                            hideCenterBanner: true
+                            active: root.visualizerMode && root.visible && root.windowActive && backend.playing
+                            visible: backend.visualizerMode !== 4 && backend.visualizerMode !== 5
+                        }
+
+                        Loader {
+                            anchors.fill: parent
+                            active: root.visualizerMode && root.visible && root.windowActive
+                                    && (backend.visualizerMode === 4 || backend.visualizerMode === 5)
+                            sourceComponent: ShaderEffect {
+                                property real uTime: npVisualizer.shaderTime
+                                property real uBass: npVisualizer.bassLevel
+                                property real uMid: npVisualizer.midLevel
+                                property real uTreble: npVisualizer.trebleLevel
+                                property real uRms: npVisualizer.rmsLevel
+                                property real uAspect: height > 0 ? width / height : 1.0
+                                property color uAccent: npVisualizer.primaryColor
+                                property color uBg: root.appBackground
+                                fragmentShader: backend.visualizerMode === 4
+                                                ? "qrc:/shaders/nebula.frag.qsb"
+                                                : "qrc:/shaders/tunnel.frag.qsb"
+                            }
+                        }
+
+                        // Subtle top-right inline controls inside visualizer canvas
+                        Row {
+                            anchors.top: parent.top
+                            anchors.right: parent.right
+                            anchors.margins: 10
+                            spacing: 6
+
+                            SleekButton {
+                                variant: "pill"
+                                iconName: "waveform"
+                                iconSize: 12
+                                text: qsTr("Next mode")
+                                implicitHeight: 26
+                                fontSize: 11
+                                horizontalPadding: 9
+                                focusPolicy: Qt.TabFocus
+                                activeFocusOnTab: true
+                                accentColor: root.appAccent
+                                accentForeground: root.appAccentForeground
+                                foregroundColor: root.appForeground
+                                mutedColor: root.mutedColor
+                                reducedMotion: backend.reducedMotion
+                                onClicked: backend.cycleVisualizerMode()
+                            }
+
+                            SleekIconButton {
+                                width: 26
+                                height: 26
+                                focusPolicy: Qt.TabFocus
+                                iconName: "expand"
+                                iconSize: 13
+                                tooltipText: qsTr("Fullscreen visualizer")
+                                accentColor: root.appAccent
+                                foregroundColor: root.appForeground
+                                mutedColor: root.mutedColor
+                                reducedMotion: backend.reducedMotion
+                                onClicked: root.openFullscreenVisualizerRequested()
+                            }
+                        }
                     }
                 }
 
                 ColumnLayout {
                     Layout.alignment: Qt.AlignHCenter
-                    Layout.preferredWidth: Math.min(380, parent.width)
+                    Layout.preferredWidth: Math.min(420, parent.width)
                     Layout.fillWidth: root.width < 760
                     spacing: 4
 
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 8
+
+                        CoverArt {
+                            visible: root.visualizerMode
+                            Layout.preferredWidth: 38
+                            Layout.preferredHeight: 38
+                            artworkUrl: backend.currentArtworkUrl
+                            accentColor: backend.currentArtworkAccent
+                            fallbackAccent: root.appAccent
+                            cornerRadius: 7
+                            glyphSize: 16
+                            decodeSize: 80
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.visualizerMode = false
+                            }
+                        }
 
                         Label {
                             Layout.fillWidth: true
@@ -339,25 +539,28 @@ Rectangle {
                         }
                     }
 
-                    Rectangle {
+                    RowLayout {
                         visible: backend.activeMixAdaptation !== ""
                         Layout.fillWidth: true
-                        Layout.topMargin: 6
-                        radius: 8
-                        color: Qt.alpha(root.appAccent, 0.14)
-                        border.width: 1
-                        border.color: Qt.alpha(root.appAccent, 0.32)
-                        implicitHeight: sheetAdaptLbl.implicitHeight + 12
+                        Layout.topMargin: 4
+                        spacing: 6
+                        Rectangle {
+                            Layout.preferredWidth: 6
+                            Layout.preferredHeight: 6
+                            radius: 3
+                            color: root.appAccent
+                        }
                         Label {
                             id: sheetAdaptLbl
-                            anchors.fill: parent
-                            anchors.margins: 6
-                            leftPadding: 4
-                            rightPadding: 4
+                            Layout.fillWidth: true
                             text: backend.activeMixAdaptation
-                            color: root.appForeground
+                            color: root.mutedColor
                             font.pixelSize: 11
-                            wrapMode: Text.WordWrap
+                            elide: Text.ElideRight
+                            ToolTip.visible: npAdaptHover.hovered && text !== ""
+                            ToolTip.delay: 350
+                            ToolTip.text: text
+                            HoverHandler { id: npAdaptHover }
                         }
                     }
                 }

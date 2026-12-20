@@ -64,6 +64,7 @@ struct TrackRecord {
     qint64 id = 0;
     QString artist;
     QString artistKey;
+    QString albumKey;
     QString genre; // exact stored string
     int year = 0;
     int playCount = 0;
@@ -129,7 +130,8 @@ bool loadSnapshot(sqlite3 *db, qint64 nowSeconds, LibrarySnapshot &snap, QString
         const char *sql =
             "SELECT t.id, COALESCE(t.artist, ''), COALESCE(t.genre, ''), COALESCE(t.year, 0), "
             "       t.play_count, t.last_played_at, "
-            "       CASE WHEN f.track_id IS NOT NULL THEN 1 ELSE 0 END "
+            "       CASE WHEN f.track_id IS NOT NULL THEN 1 ELSE 0 END, "
+            "       COALESCE(t.album, '') "
             "FROM tracks t "
             "LEFT JOIN favorites f ON f.track_id = t.id "
             "WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = t.path)";
@@ -154,6 +156,8 @@ bool loadSnapshot(sqlite3 *db, qint64 nowSeconds, LibrarySnapshot &snap, QString
                 rec.lastPlayedAt = sqlite3_column_int64(stmt, 5);
             }
             rec.isFavorite = sqlite3_column_int(stmt, 6) != 0;
+            if (const auto *alb = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 7)))
+                rec.albumKey = normalizeArtistKey(QString::fromUtf8(alb, sqlite3_column_bytes(stmt, 7)));
 
             const int idx = static_cast<int>(snap.tracks.size());
             snap.indexById.insert(rec.id, idx);
@@ -1190,6 +1194,317 @@ TailAdaptationResult adaptQueueTail(sqlite3 *db, MixKind kind, qint64 nowSeconds
     result.avoidedTopic = avoided.primaryAvoidedTopic;
     result.preferredTopic = findPreferredTopic(snap, feedback, avoided, avoided.steeredByArtist);
     result.steeredByArtist = avoided.steeredByArtist;
+    return result;
+}
+
+ContinuationResult generateContinuationBatch(sqlite3 *db, MixKind kind, qint64 nowSeconds, quint64 seed,
+                                             const QVector<qint64> &recentQueueTrackIds,
+                                             const SessionFeedback &feedback,
+                                             int batchSize, QString *error) {
+    ContinuationResult result;
+    if (batchSize <= 0)
+        return result;
+
+    LibrarySnapshot snap;
+    if (!loadSnapshot(db, nowSeconds, snap, error) || snap.tracks.isEmpty())
+        return result;
+
+    const AvoidedSet avoided = computeAvoided(feedback, snap);
+    const qint64 cutoff90 = safeSubtract(nowSeconds, kWindow90Days);
+
+    // Map each recently queued track to its distance from the end of the queue (1 = very last track).
+    const int recentCount = static_cast<int>(recentQueueTrackIds.size());
+    QHash<qint64, int> distFromEndById;
+    distFromEndById.reserve(recentCount);
+    for (int i = 0; i < recentCount; ++i)
+        distFromEndById.insert(recentQueueTrackIds[i], recentCount - i);
+
+    // Protect the active unplayed tail (last kMixLowWaterMark items) from immediate duplication,
+    // and maintain a sliding cooldown window scaled to library size so small libraries cycle gracefully.
+    const int tailGuard = qMin(recentCount, kMixLowWaterMark);
+    const int hardCooldown = qMin(recentCount,
+                                  qMin(200, qMax(tailGuard, (snap.totalTracks * 55) / 100)));
+
+    // Extract boundary context from the end of the current queue for seamless flow bridging.
+    int prevIdx = -1;
+    QVector<QString> recentArtists;
+    QVector<QString> recentAlbums;
+    QString streakGenre;
+    int genreStreak = 0;
+    for (int i = qMax(0, recentCount - 4); i < recentCount; ++i) {
+        const auto it = snap.indexById.constFind(recentQueueTrackIds[i]);
+        if (it == snap.indexById.constEnd())
+            continue;
+        prevIdx = it.value();
+        const TrackRecord &tr = snap.tracks[prevIdx];
+        if (!tr.artistKey.isEmpty())
+            recentArtists.append(tr.artistKey);
+        if (!tr.albumKey.isEmpty())
+            recentAlbums.append(tr.albumKey);
+        if (!tr.genre.isEmpty()) {
+            if (tr.genre == streakGenre) {
+                ++genreStreak;
+            } else {
+                streakGenre = tr.genre;
+                genreStreak = 1;
+            }
+        } else {
+            streakGenre.clear();
+            genreStreak = 0;
+        }
+    }
+
+    struct RadioCandidate {
+        int trackIndex = -1;
+        double baseScore = 0.0;
+        int distFromEnd = 0;
+        qint64 tieId = 0;
+    };
+
+    QVector<RadioCandidate> freshPool;
+    QVector<RadioCandidate> cooldownPool;
+    QVector<RadioCandidate> tailGuardPool;
+    QVector<RadioCandidate> avoidedFallbackPool;
+    freshPool.reserve(snap.tracks.size());
+
+    for (int i = 0; i < snap.tracks.size(); ++i) {
+        const TrackRecord &tr = snap.tracks[i];
+        const int dist = distFromEndById.value(tr.id, 0);
+        const bool inTailGuard = (dist > 0 && dist <= tailGuard);
+        const bool inHardCooldown = (dist > 0 && dist <= hardCooldown);
+        const bool wasSkipped = feedback.skippedTrackIds.contains(tr.id);
+        const bool isAvoided = avoided.isAvoided(tr);
+
+        const double genreAff = !tr.genre.isEmpty() ? snap.genreAffinity.value(tr.genre, 0.0) : 0.0;
+        const double artistAff = !tr.artistKey.isEmpty() ? snap.artistAffinity.value(tr.artistKey, 0.0) : 0.0;
+
+        // Bidirectional live session taste signals (positive completions + negative skips).
+        const int compGenre = !tr.genre.isEmpty() ? feedback.completedGenres.value(tr.genre, 0) : 0;
+        const int compArtist = !tr.artistKey.isEmpty() ? feedback.completedArtists.value(tr.artistKey, 0) : 0;
+        const int skipGenre = !tr.genre.isEmpty() ? feedback.genreSkips.value(tr.genre, 0) : 0;
+        const int skipArtist = !tr.artistKey.isEmpty() ? feedback.artistSkips.value(tr.artistKey, 0) : 0;
+
+        const double liveBoost = 0.48 * std::log1p(static_cast<double>(compGenre))
+                                 + 0.38 * std::log1p(static_cast<double>(compArtist))
+                                 - 0.80 * static_cast<double>(skipGenre)
+                                 - 1.00 * static_cast<double>(skipArtist);
+
+        const double jitter = seededJitter(seed, tr.id);
+        double score = 0.0;
+
+        switch (kind) {
+        case MixKind::Supermix: {
+            const double completionRatio = (tr.completed90d + tr.skipped90d > 0)
+                                               ? static_cast<double>(tr.completed90d) / static_cast<double>(tr.completed90d + tr.skipped90d)
+                                               : 0.5;
+            const double freshness = (tr.playCount <= 2) ? 0.65 : (tr.hasLastPlayed && tr.lastPlayedAt < cutoff90 ? 0.40 : 0.0);
+            score = (tr.isFavorite ? 1.35 : 0.0)
+                    + (genreAff * 1.90) + (artistAff * 1.45)
+                    + (0.55 * std::log1p(static_cast<double>(tr.plays30d)))
+                    + (0.35 * std::log1p(static_cast<double>(tr.completed90d)))
+                    + (completionRatio * 0.60)
+                    + freshness
+                    - (tr.skipped30d * 0.90)
+                    + liveBoost
+                    + jitter * 0.55;
+            break;
+        }
+        case MixKind::Replay: {
+            const bool played = (tr.playCount > 0 || tr.totalHistoryPlays > 0);
+            score = (played ? 1.20 : -0.60)
+                    + (tr.isFavorite ? 1.60 : 0.0)
+                    + (0.85 * std::log1p(static_cast<double>(tr.plays30d)))
+                    + (0.55 * std::log1p(static_cast<double>(tr.plays31To90d)))
+                    + (0.50 * std::log1p(static_cast<double>(tr.completedAll)))
+                    + (genreAff * 1.10) + (artistAff * 1.20)
+                    - (tr.skipped30d * 1.10)
+                    + liveBoost
+                    + jitter * 0.40;
+            break;
+        }
+        case MixKind::Discover: {
+            const bool isUnderplayed = (tr.playCount <= 2);
+            const bool isDusty = (tr.hasLastPlayed && tr.lastPlayedAt < cutoff90);
+            score = (isUnderplayed ? 1.75 : (isDusty ? 1.05 : -0.55))
+                    + (genreAff * 2.00) + (artistAff * 1.60)
+                    + (tr.isFavorite && isDusty ? 0.80 : 0.0)
+                    - (0.35 * std::log1p(static_cast<double>(tr.plays30d)))
+                    - (tr.skipped30d * 1.00)
+                    + liveBoost
+                    + jitter * 0.65;
+            break;
+        }
+        }
+
+        // Soft recency decay for tracks heard earlier in the same session (outside hard cooldown).
+        if (dist > 0 && !inHardCooldown)
+            score -= 1.25 / std::log2(static_cast<double>(dist) + 2.0);
+        if (feedback.completedTrackIds.contains(tr.id))
+            score -= 0.45;
+
+        if (wasSkipped || isAvoided) {
+            score -= wasSkipped ? 6.0 : 4.5;
+            avoidedFallbackPool.append({i, score, dist, tr.id});
+        } else if (inTailGuard) {
+            tailGuardPool.append({i, score - 2.0, dist, tr.id});
+        } else if (inHardCooldown) {
+            cooldownPool.append({i, score, dist, tr.id});
+        } else {
+            freshPool.append({i, score, dist, tr.id});
+        }
+    }
+
+    auto sortByScore = [](QVector<RadioCandidate> &pool) {
+        std::sort(pool.begin(), pool.end(), [](const RadioCandidate &a, const RadioCandidate &b) {
+            if (a.baseScore != b.baseScore)
+                return a.baseScore > b.baseScore;
+            return a.tieId < b.tieId;
+        });
+    };
+    sortByScore(freshPool);
+    // For cooldown cycling on small libraries, prefer the least-recently-played tracks first, then score.
+    std::sort(cooldownPool.begin(), cooldownPool.end(), [](const RadioCandidate &a, const RadioCandidate &b) {
+        const double aRank = a.baseScore + 1.8 * std::log1p(static_cast<double>(a.distFromEnd));
+        const double bRank = b.baseScore + 1.8 * std::log1p(static_cast<double>(b.distFromEnd));
+        if (aRank != bRank)
+            return aRank > bRank;
+        return a.tieId < b.tieId;
+    });
+    sortByScore(tailGuardPool);
+    sortByScore(avoidedFallbackPool);
+
+    const int nonAvoidedAvailable = static_cast<int>(freshPool.size() + cooldownPool.size() + tailGuardPool.size());
+    // If every genre in a small library was skipped, prefer tracks outside the primary avoided topic
+    // (or with higher historical affinity) rather than mixing the avoided topic right back in.
+    QVector<RadioCandidate> softAvoidedPool;
+    if (nonAvoidedAvailable == 0 && !avoidedFallbackPool.isEmpty() && !avoided.primaryAvoidedTopic.isEmpty()) {
+        QVector<RadioCandidate> hardAvoidedPool;
+        for (const RadioCandidate &c : avoidedFallbackPool) {
+            const TrackRecord &tr = snap.tracks[c.trackIndex];
+            const bool matchesPrimary = avoided.steeredByArtist
+                                            ? (snap.artistDisplayName.value(tr.artistKey, tr.artistKey) == avoided.primaryAvoidedTopic)
+                                            : (tr.genre == avoided.primaryAvoidedTopic);
+            if (!matchesPrimary)
+                softAvoidedPool.append(c);
+            else
+                hardAvoidedPool.append(c);
+        }
+        if (!softAvoidedPool.isEmpty()) {
+            avoidedFallbackPool = std::move(hardAvoidedPool);
+        }
+    }
+    const int preferredAvailable = nonAvoidedAvailable > 0
+                                       ? nonAvoidedAvailable
+                                       : (!softAvoidedPool.isEmpty()
+                                              ? static_cast<int>(softAvoidedPool.size())
+                                              : static_cast<int>(avoidedFallbackPool.size()));
+    const int desiredCount = qMin(batchSize, preferredAvailable);
+    QSet<qint64> pickedInWave;
+    pickedInWave.reserve(desiredCount);
+    QHash<QString, int> waveArtistCounts;
+    QVector<int> selectedIndices;
+    selectedIndices.reserve(desiredCount);
+
+    auto pickBestFromPool = [&](QVector<RadioCandidate> &pool, bool markCycled) -> bool {
+        if (pool.isEmpty())
+            return false;
+        const int window = qMin(static_cast<int>(pool.size()), 36);
+        int bestPos = -1;
+        double bestEff = -std::numeric_limits<double>::infinity();
+
+        for (int p = 0; p < window; ++p) {
+            const RadioCandidate &cand = pool[p];
+            const TrackRecord &tr = snap.tracks[cand.trackIndex];
+            if (pickedInWave.contains(tr.id))
+                continue;
+
+            double eff = cand.baseScore;
+            if (prevIdx >= 0) {
+                const TrackRecord &prev = snap.tracks[prevIdx];
+                // Artist diversity: strongly prevent consecutive same-artist and dampen recent repeats.
+                if (!tr.artistKey.isEmpty()) {
+                    if (tr.artistKey == prev.artistKey)
+                        eff -= 5.0;
+                    else if (recentArtists.contains(tr.artistKey))
+                        eff -= 1.4;
+                    eff -= 0.70 * static_cast<double>(waveArtistCounts.value(tr.artistKey, 0));
+                }
+                // Album spread: avoid back-to-back or tight album clumping.
+                if (!tr.albumKey.isEmpty()) {
+                    if (tr.albumKey == prev.albumKey)
+                        eff -= 2.5;
+                    else if (recentAlbums.contains(tr.albumKey))
+                        eff -= 1.0;
+                }
+                // Vibe continuity bridge with genre-streak cap so the station flows & evolves.
+                if (!tr.genre.isEmpty() && !prev.genre.isEmpty() && tr.genre == prev.genre) {
+                    eff += (genreStreak < 3) ? 0.42 : -0.65;
+                }
+                if (tr.year > 1900 && prev.year > 1900 && std::abs(tr.year - prev.year) <= 10) {
+                    eff += 0.22;
+                }
+            }
+
+            if (bestPos < 0 || eff > bestEff) {
+                bestEff = eff;
+                bestPos = p;
+            }
+        }
+
+        if (bestPos < 0)
+            return false;
+
+        const int chosenIdx = pool[bestPos].trackIndex;
+        pool.removeAt(bestPos);
+
+        const TrackRecord &chosen = snap.tracks[chosenIdx];
+        selectedIndices.append(chosenIdx);
+        pickedInWave.insert(chosen.id);
+        prevIdx = chosenIdx;
+        if (!chosen.artistKey.isEmpty()) {
+            waveArtistCounts[chosen.artistKey] = waveArtistCounts.value(chosen.artistKey, 0) + 1;
+            recentArtists.append(chosen.artistKey);
+            if (recentArtists.size() > 4)
+                recentArtists.removeFirst();
+        }
+        if (!chosen.albumKey.isEmpty()) {
+            recentAlbums.append(chosen.albumKey);
+            if (recentAlbums.size() > 3)
+                recentAlbums.removeFirst();
+        }
+        if (!chosen.genre.isEmpty()) {
+            if (chosen.genre == streakGenre) {
+                ++genreStreak;
+            } else {
+                streakGenre = chosen.genre;
+                genreStreak = 1;
+            }
+        } else {
+            streakGenre.clear();
+            genreStreak = 0;
+        }
+        if (markCycled)
+            result.cycledLibrary = true;
+        return true;
+    };
+
+    while (selectedIndices.size() < desiredCount) {
+        if (pickBestFromPool(freshPool, false))
+            continue;
+        if (pickBestFromPool(cooldownPool, true))
+            continue;
+        if (pickBestFromPool(tailGuardPool, true))
+            continue;
+        if (nonAvoidedAvailable == 0 && pickBestFromPool(softAvoidedPool, true))
+            continue;
+        if (nonAvoidedAvailable == 0 && softAvoidedPool.isEmpty() && pickBestFromPool(avoidedFallbackPool, true))
+            continue;
+        break;
+    }
+
+    result.trackIds.reserve(selectedIndices.size());
+    for (int idx : selectedIndices)
+        result.trackIds.append(snap.tracks[idx].id);
     return result;
 }
 

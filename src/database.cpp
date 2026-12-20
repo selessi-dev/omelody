@@ -16,6 +16,30 @@
 #include <algorithm>
 #include <sqlite3.h>
 
+QVariantList normalizeHomeSections(const QVariantList &sections) {
+    QVariantMap continueSection;
+    bool hasContinue = false;
+    QVariantList rest;
+    rest.reserve(sections.size());
+    for (const QVariant &entry : sections) {
+        QVariantMap map = entry.toMap();
+        if (map.value(QStringLiteral("id")).toString() == QStringLiteral("continue")) {
+            map.insert(QStringLiteral("pinned"), true);
+            continueSection = map;
+            hasContinue = true;
+        } else {
+            rest.append(map);
+        }
+    }
+    QVariantList normalized;
+    normalized.reserve(sections.size());
+    if (hasContinue)
+        normalized.append(continueSection);
+    for (const QVariant &entry : rest)
+        normalized.append(entry);
+    return normalized;
+}
+
 QVariantMap Database::defaultHomePreferences() {
     QVariantList sections;
     for (const QString &id : {QStringLiteral("continue"), QStringLiteral("mixes"), QStringLiteral("recent"),
@@ -23,7 +47,7 @@ QVariantMap Database::defaultHomePreferences() {
                               QStringLiteral("onThisDay"), QStringLiteral("favorites"),
                               QStringLiteral("forgotten"), QStringLiteral("rotation"),
                               QStringLiteral("unplayedAlbums"), QStringLiteral("favoriteAlbums"), QStringLiteral("suggestedAlbums"), QStringLiteral("milestones"), QStringLiteral("genres")})
-        sections.append(QVariantMap{{"id", id}, {"visible", id == "continue" || id == "mixes" || id == "recent" || id == "added" || id == "dailyMix" || id == "discover"}, {"pinned", false}});
+        sections.append(QVariantMap{{"id", id}, {"visible", id == "continue" || id == "mixes" || id == "recent" || id == "added" || id == "dailyMix" || id == "discover"}, {"pinned", id == "continue"}});
     return {{"version", 3}, {"density", "comfortable"}, {"sections", sections}};
 }
 
@@ -724,7 +748,7 @@ QVariantMap Database::homePreferences() const {
             sections.append(section);
         }
     }
-    result.insert("sections", sections);
+    result.insert("sections", normalizeHomeSections(sections));
     result.insert("version", 3);
     return result;
 }
@@ -754,7 +778,10 @@ QVariantList Database::homeGenres(QString *error) const {
 }
 
 bool Database::saveHomePreferences(const QVariantMap &preferences, QString *error) {
-    const QJsonObject object = QJsonObject::fromVariantMap(preferences);
+    QVariantMap normalized = preferences;
+    if (normalized.contains(QStringLiteral("sections")))
+        normalized.insert(QStringLiteral("sections"), normalizeHomeSections(normalized.value(QStringLiteral("sections")).toList()));
+    const QJsonObject object = QJsonObject::fromVariantMap(normalized);
     if (!validHomePreferences(object)) {
         if (error)
             *error = QStringLiteral("Invalid Home preferences");
@@ -2647,6 +2674,21 @@ MixEngine::TailAdaptationResult Database::adaptMixQueueTail(MixEngine::MixKind k
     }
     const qint64 now = nowSeconds < 0 ? QDateTime::currentSecsSinceEpoch() : nowSeconds;
     return MixEngine::adaptQueueTail(m_db, kind, now, seed, keptTrackIds, currentTailTrackIds, feedback, error);
+}
+
+MixEngine::ContinuationResult Database::generateMixContinuationBatch(MixEngine::MixKind kind, qint64 nowSeconds,
+                                                                     quint64 seed,
+                                                                     const QVector<qint64> &recentQueueTrackIds,
+                                                                     const MixEngine::SessionFeedback &feedback,
+                                                                     int batchSize, QString *error) const {
+    QMutexLocker lock(&m_mutex);
+    if (!m_db) {
+        if (error)
+            *error = QStringLiteral("Database is not open");
+        return {};
+    }
+    const qint64 now = nowSeconds < 0 ? QDateTime::currentSecsSinceEpoch() : nowSeconds;
+    return MixEngine::generateContinuationBatch(m_db, kind, now, seed, recentQueueTrackIds, feedback, batchSize, error);
 }
 
 QVector<Track> Database::tracksByIds(const QVector<qint64> &ids, QString *error) const {

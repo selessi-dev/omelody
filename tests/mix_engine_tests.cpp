@@ -27,6 +27,7 @@ sqlite3 *createMemoryMixDb() {
             path TEXT NOT NULL UNIQUE,
             title TEXT NOT NULL DEFAULT '',
             artist TEXT,
+            album TEXT,
             genre TEXT,
             year INTEGER NOT NULL DEFAULT 0,
             play_count INTEGER NOT NULL DEFAULT 0,

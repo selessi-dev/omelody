@@ -126,6 +126,11 @@ public:
                                                       const QVector<qint64> &currentTailTrackIds,
                                                       const MixEngine::SessionFeedback &feedback,
                                                       QString *error = nullptr) const;
+    MixEngine::ContinuationResult generateMixContinuationBatch(MixEngine::MixKind kind, qint64 nowSeconds, quint64 seed,
+                                                               const QVector<qint64> &recentQueueTrackIds,
+                                                               const MixEngine::SessionFeedback &feedback,
+                                                               int batchSize = MixEngine::kMixContinuationBatchSize,
+                                                               QString *error = nullptr) const;
     QVector<Track> tracksByIds(const QVector<qint64> &ids, QString *error = nullptr) const;
     QVector<Track> duplicateTracks() const;
     QHash<qint64, int> playlistCountsByTrack() const;

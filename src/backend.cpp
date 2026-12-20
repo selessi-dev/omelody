@@ -2791,6 +2791,7 @@ void Backend::onGaplessTransitioned() {
     m_settings.positionSeconds = 0.0;
     m_consecutiveErrors = 0;
     recordMeasuredPlay(m_queue[m_currentIndex].track.id);
+    ensureMixQueueReplenished();
     persistSettings();
     loadLyricsForCurrentTrack(true);
     syncGaplessNextTrack();
@@ -2862,6 +2863,8 @@ void Backend::finishListening(bool naturalEnd, bool allowMixAdaptation) {
         recordMixSessionSkip(m_queue[m_currentIndex].track);
         if (allowMixAdaptation)
             adaptActiveMixTail();
+    } else if (outcome == QStringLiteral("completed") && m_mixSession.active && hasCurrentTrack()) {
+        recordMixSessionCompletion(m_queue[m_currentIndex].track);
     }
     m_listeningHistoryId = 0;
     m_listenedMs = 0;
@@ -2886,6 +2889,58 @@ void Backend::recordMixSessionSkip(const Track &track) {
     if (!artistKey.isEmpty())
         m_mixSession.feedback.artistSkips[artistKey] = m_mixSession.feedback.artistSkips.value(artistKey, 0) + 1;
     m_mixSession.adaptationPending = true;
+}
+
+void Backend::recordMixSessionCompletion(const Track &track) {
+    if (!m_mixSession.active)
+        return;
+    m_mixSession.feedback.completedTrackIds.insert(track.id);
+    if (!track.genre.isEmpty()) {
+        m_mixSession.feedback.completedGenres[track.genre] =
+            m_mixSession.feedback.completedGenres.value(track.genre, 0) + 1;
+    }
+    const QString artistKey = MixEngine::normalizeArtistKey(track.artist);
+    if (!artistKey.isEmpty()) {
+        m_mixSession.feedback.completedArtists[artistKey] =
+            m_mixSession.feedback.completedArtists.value(artistKey, 0) + 1;
+    }
+}
+
+void Backend::ensureMixQueueReplenished() {
+    // Only Supermix runs as an endless radio station; Replay and Discover remain curated finite mixes.
+    if (!m_mixSession.active || m_mixSession.kind != MixEngine::MixKind::Supermix || !hasCurrentTrack())
+        return;
+    const int remainingAfterCurrent = static_cast<int>(m_queue.size()) - (m_currentIndex + 1);
+    if (remainingAfterCurrent > MixEngine::kMixLowWaterMark)
+        return;
+
+    QVector<qint64> recentIds;
+    recentIds.reserve(m_queue.size());
+    for (const QueueItem &qi : m_queue)
+        recentIds.append(qi.track.id);
+
+    ++m_mixSession.refillRound;
+    const quint64 waveSeed = m_mixSession.seed ^ (m_mixSession.refillRound * UINT64_C(0x9e3779b97f4a7c15));
+    QString err;
+    const auto batch = m_database.generateMixContinuationBatch(
+        m_mixSession.kind, QDateTime::currentSecsSinceEpoch(), waveSeed,
+        recentIds, m_mixSession.feedback, MixEngine::kMixContinuationBatchSize, &err);
+    if (!err.isEmpty() || batch.trackIds.isEmpty())
+        return;
+
+    const QVector<QueueItem> appended = m_database.insertQueueItems(batch.trackIds, m_queue.size(), &err);
+    if (!err.isEmpty() || appended.isEmpty())
+        return;
+
+    m_queue.reserve(m_queue.size() + appended.size());
+    m_unshuffledQueueOrder.reserve(m_unshuffledQueueOrder.size() + appended.size());
+    for (const QueueItem &qi : appended) {
+        m_queue.append(qi);
+        m_unshuffledQueueOrder.append(qi.id);
+    }
+
+    m_queueModel.setItems(m_queue);
+    syncGaplessNextTrack();
 }
 
 void Backend::adaptActiveMixTail() {
@@ -3527,7 +3582,9 @@ void Backend::toggleMute() {
 
 void Backend::nextTrack() {
     if (hasCurrentTrack()
-        && (m_currentIndex + 1 < m_queue.size() || m_settings.repeatMode == QStringLiteral("all")))
+        && (m_currentIndex + 1 < m_queue.size()
+            || m_settings.repeatMode == QStringLiteral("all")
+            || (m_mixSession.active && m_mixSession.kind == MixEngine::MixKind::Supermix)))
         finishListening(false, true);
     m_consecutiveErrors = 0;
     advanceTrack(false);
@@ -3542,6 +3599,9 @@ void Backend::advanceTrack(bool fromEos, bool fadeInNext) {
         startCurrentTrack(0.0, fadeInNext);
         return;
     }
+
+    // Keep Supermix seamlessly replenished before advancing so playback never dead-ends at track 25.
+    ensureMixQueueReplenished();
 
     int candidate = -1;
     if (m_currentIndex + 1 < m_queue.size()) {
@@ -3561,6 +3621,7 @@ void Backend::advanceTrack(bool fromEos, bool fadeInNext) {
         m_currentIndex = candidate;
         m_settings.currentQueueItemId = m_queue[m_currentIndex].id;
         m_settings.positionSeconds = 0.0;
+        ensureMixQueueReplenished();
         persistSettings();
         startCurrentTrack(0.0, fadeInNext);
     } else {

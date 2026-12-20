@@ -36,6 +36,10 @@ struct SessionFeedback {
     // Trimmed, case-folded artist key (non-empty) -> skip count in current session.
     QHash<QString, int> artistSkips;
     QSet<qint64> skippedTrackIds;
+    // Positive in-session momentum: completed plays steer upcoming endless radio waves.
+    QHash<QString, int> completedGenres;
+    QHash<QString, int> completedArtists;
+    QSet<qint64> completedTrackIds;
 };
 
 struct MixResult {
@@ -57,9 +61,16 @@ struct TailAdaptationResult {
     bool steeredByArtist = false;
 };
 
+struct ContinuationResult {
+    QVector<qint64> trackIds;
+    bool cycledLibrary = false;
+};
+
 constexpr int kDefaultMixTargetSize = 25;
 constexpr int kMinPlayableMixSize = 10;
 constexpr int kSessionSkipThreshold = 2;
+constexpr int kMixLowWaterMark = 5;
+constexpr int kMixContinuationBatchSize = 15;
 
 QString mixKindId(MixKind kind);
 bool parseMixKind(const QString &id, MixKind *out);
@@ -87,5 +98,15 @@ TailAdaptationResult adaptQueueTail(sqlite3 *db, MixKind kind, qint64 nowSeconds
                                     const QVector<qint64> &currentTailTrackIds,
                                     const SessionFeedback &feedback,
                                     QString *error = nullptr);
+
+// Generates the next seamless wave of tracks for an endless active mix session.
+// Balances mix personality, bidirectional live session feedback (completions + skips),
+// sliding-window recency cooldown (smoothly cycling small libraries without dead-ending),
+// and transition flow sequencing (artist/album spread + genre/era continuity).
+ContinuationResult generateContinuationBatch(sqlite3 *db, MixKind kind, qint64 nowSeconds, quint64 seed,
+                                             const QVector<qint64> &recentQueueTrackIds,
+                                             const SessionFeedback &feedback,
+                                             int batchSize = kMixContinuationBatchSize,
+                                             QString *error = nullptr);
 
 } // namespace MixEngine

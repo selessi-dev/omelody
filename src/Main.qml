@@ -144,6 +144,7 @@ ApplicationWindow {
     property bool queueOpen: false
     property bool nowPlayingOpen: false
     property int nowPlayingTab: 0 // 0 = Up next, 1 = Lyrics
+    property bool nowPlayingVisualizer: false
     readonly property bool lyricsOpen: nowPlayingOpen && nowPlayingTab === 1
     property bool visualizerOpen: false
     property bool settingsOpen: false
@@ -154,6 +155,25 @@ ApplicationWindow {
     property bool visualizerCustomizeOpen: false
     property bool miniPlayer: false
     property bool fullscreenVisualizer: false
+    property string homePlayerVisualMode: "artwork" // "artwork" | "visualizer"
+    readonly property bool homeContinueVisible: {
+        const prefs = backend.homePreferences
+        const sections = prefs && prefs.sections ? prefs.sections : []
+        for (let i = 0; i < sections.length; ++i) {
+            if (sections[i].id === "continue")
+                return Boolean(sections[i].visible)
+        }
+        return true
+    }
+    readonly property bool homeHeroScrolledOut: homeViewLoader.item ? Boolean(homeViewLoader.item.heroScrolledOut) : false
+    readonly property bool homePlayerDocked: win.effectivePage === 7
+                                             && win.homeContinueVisible
+                                             && !win.homeHeroScrolledOut
+                                             && !win.nowPlayingOpen
+                                             && !win.visualizerOpen
+                                             && !win.fullscreenVisualizer
+                                             && !win.settingsOpen
+                                             && !win.statsOpen
     property real pendingPlaylistTrackId: 0
     property var pendingPlaylistTrackIds: []
     property real renamePlaylistId: 0
@@ -274,9 +294,10 @@ ApplicationWindow {
         if (fullscreenVisualizer) {
             fullscreenVisualizer = false
             visualizerOpen = false
+        } else if (nowPlayingOpen) {
+            nowPlayingVisualizer = !nowPlayingVisualizer
         } else {
             settingsOpen = false
-            nowPlayingOpen = false
             visualizerOpen = !visualizerOpen
         }
     }
@@ -587,8 +608,7 @@ ApplicationWindow {
                                 iconName: win.sidebarCollapsed ? "chevron-right" : "chevron-left"
                                 tooltipText: win.sidebarCollapsed ? qsTr("Expand sidebar") : qsTr("Collapse sidebar")
                                 Accessible.name: tooltipText
-                                focusPolicy: Qt.StrongFocus
-                                active: activeFocus
+                                focusPolicy: Qt.TabFocus
                                 accentColor: win.appAccent
                                 foregroundColor: win.appForeground
                                 mutedColor: win.mutedColor
@@ -1087,10 +1107,17 @@ ApplicationWindow {
                             }
 
                             SleekButton {
+                                objectName: "importYoutubeButton"
+                                variant: "pill"
+                                iconName: backend.youtubeImporting ? "close" : "arrow-down"
+                                iconSize: 13
                                 text: backend.youtubeImporting ? qsTr("Cancel import") : qsTr("Import")
                                 tooltipText: backend.youtubeImporting ? backend.youtubeImportProgress : qsTr("Import from YouTube")
                                 implicitHeight: 36
+                                horizontalPadding: 14
                                 fontSize: 12
+                                focusPolicy: Qt.TabFocus
+                                activeFocusOnTab: true
                                 accentColor: win.appAccent
                                 accentForeground: win.appAccentForeground
                                 foregroundColor: win.appForeground
@@ -1107,9 +1134,15 @@ ApplicationWindow {
                             SleekButton {
                                 objectName: "importReportButton"
                                 visible: !backend.youtubeImporting && backend.youtubeImportFailures !== ""
+                                variant: "pill"
+                                iconName: "info"
+                                iconSize: 13
                                 text: qsTr("Import report")
                                 implicitHeight: 36
+                                horizontalPadding: 14
                                 fontSize: 12
+                                focusPolicy: Qt.TabFocus
+                                activeFocusOnTab: true
                                 accentColor: win.appAccent
                                 accentForeground: win.appAccentForeground
                                 foregroundColor: win.appForeground
@@ -2673,9 +2706,21 @@ ApplicationWindow {
                                     mutedColor: win.mutedColor
                                     panelColor: win.panelColor
                                     surfaceColor: win.surfaceColor
+                                    borderColor: win.borderColor
+                                    selectionColor: win.selectionColor
                                     appAccent: win.appAccent
                                     appAccentForeground: win.appAccentForeground
+                                    appLight: win.appLight
+                                    compactLayout: win.compactLayout
                                     reducedMotion: backend.reducedMotion
+                                    windowActive: win.visible && !win.miniPlayer
+                                    playerDocked: win.homePlayerDocked
+                                    playerVisualMode: win.homePlayerVisualMode
+                                    queueOpen: win.queueOpen
+                                    nowPlayingOpen: win.nowPlayingOpen
+                                    lyricsOpen: win.lyricsOpen
+                                    visualizerOpen: win.visualizerOpen || win.fullscreenVisualizer
+                                    onPlayerVisualModeSelected: function(mode) { win.homePlayerVisualMode = mode }
                                     onAlbumRequested: function(title, artist) { win.goToAlbum(title, artist) }
                                     onGenreRequested: function(tag) {
                                         win.selectView(0)
@@ -2693,6 +2738,11 @@ ApplicationWindow {
                                         if (!win.lyricsOpen)
                                             win.toggleLyrics()
                                     }
+                                    onVisualizerRequested: win.toggleVisualizer()
+                                    onEqRequested: eqPopup.opened ? eqPopup.close() : eqPopup.open()
+                                    onMiniPlayerRequested: win.toggleMiniPlayer()
+                                    onQueueRequested: win.toggleQueue()
+                                    onCurrentTrackMenuRequested: win.openCurrentTrackMenu()
                                 }
                             }
                             Loader {
@@ -5007,11 +5057,11 @@ ApplicationWindow {
                 }
             }
 
-            // Bottom player bar (with subtle live mini-visualizer ribbon when playing)
+            // Bottom player bar (docks into Home's top player pane on Home, pulls back up on other tabs)
             Rectangle {
                 id: playerBar
                 objectName: "playerBar"
-                readonly property bool ribbonAvailable: !win.visualizerOpen && !win.fullscreenVisualizer && !win.miniPlayer && win.visible
+                readonly property bool ribbonAvailable: !win.homePlayerDocked && !win.visualizerOpen && !win.fullscreenVisualizer && !(win.nowPlayingOpen && win.nowPlayingVisualizer) && !win.miniPlayer && win.visible
                 readonly property bool ribbonLive: ribbonAvailable && backend.playing
                 property bool ribbonSettling: false
                 onRibbonLiveChanged: {
@@ -5024,11 +5074,26 @@ ApplicationWindow {
                     }
                 }
                 visible: !win.fullscreenVisualizer
+                enabled: !win.homePlayerDocked
                 z: 10
                 Layout.fillWidth: true
-                Layout.preferredHeight: 92
+                Layout.preferredHeight: win.homePlayerDocked ? 0 : 92
+                opacity: win.homePlayerDocked ? 0.0 : 1.0
                 clip: true
                 color: win.panelColor
+
+                Behavior on Layout.preferredHeight {
+                    NumberAnimation {
+                        duration: win.uiAnimMs
+                        easing.type: Easing.OutCubic
+                    }
+                }
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: win.uiAnimMs
+                        easing.type: Easing.OutCubic
+                    }
+                }
 
                 Timer {
                     id: ribbonSettleTimer
@@ -5405,7 +5470,7 @@ ApplicationWindow {
                             Layout.preferredHeight: 34
                             iconName: "waveform"
                             iconSize: 15
-                            active: win.visualizerOpen || win.fullscreenVisualizer
+                            active: win.visualizerOpen || win.fullscreenVisualizer || (win.nowPlayingOpen && win.nowPlayingVisualizer)
                             tooltipText: qsTr("Visualizer") + " (V)"
                             accentColor: win.appAccent
                             foregroundColor: win.appForeground
@@ -5529,6 +5594,9 @@ ApplicationWindow {
                 compactLayout: win.compactLayout
                 activeTab: win.nowPlayingTab
                 onActiveTabChanged: win.nowPlayingTab = activeTab
+                visualizerMode: win.nowPlayingVisualizer
+                onVisualizerModeChanged: win.nowPlayingVisualizer = visualizerMode
+                windowActive: win.visible && !win.miniPlayer
                 Component.onCompleted: {
                     if (!backend.reducedMotion) {
                         npSheetAnim.restart()
@@ -5555,6 +5623,11 @@ ApplicationWindow {
                 }
                 onCloseRequested: win.nowPlayingOpen = false
                 onOpenEqRequested: eqPopup.open()
+                onOpenFullscreenVisualizerRequested: {
+                    win.nowPlayingOpen = false
+                    win.visualizerOpen = true
+                    win.fullscreenVisualizer = true
+                }
                 onOpenInfoRequested: trackId => trackInfoDialog.openForTrack(trackId)
                 onOpenArtistRequested: artist => win.goToArtist(artist)
                 onOpenAlbumRequested: (title, artist) => win.goToAlbum(title, artist)

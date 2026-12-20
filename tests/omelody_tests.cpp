@@ -3804,10 +3804,11 @@ private slots:
             QCOMPARE(visible, (QStringList{"continue", "mixes", "recent", "added", "dailyMix", "discover"}));
             QVariantMap changed = defaults;
             QVariantList sections = changed.value("sections").toList();
-            QVariantMap first = sections.takeFirst().toMap();
-            first["visible"] = false;
-            first["pinned"] = true;
-            sections.append(first);
+            // Continue listening is always pinned at index 0; move a movable section instead.
+            QVariantMap movable = sections.takeAt(1).toMap();
+            movable["visible"] = false;
+            movable["pinned"] = true;
+            sections.append(movable);
             changed["sections"] = sections;
             changed["density"] = "compact";
             QVERIFY2(db.saveHomePreferences(changed, &error), qPrintable(error));
@@ -4414,13 +4415,16 @@ private slots:
         QVERIFY(!ids(home->property("added").toList()).contains(playingId));
         QVERIFY(home->property("showContinue").toBool());
         refreshed.clear();
+        // Continue listening is always pinned at the top, so it keeps priority even if dailyMix is ordered first.
         QVERIFY(configure(true, true, true));
         QTRY_VERIFY(refreshed.size() > 0);
-        QTRY_VERIFY(ids(home->property("dailyMix").toList()).contains(playingId));
-        QVERIFY(!home->property("showContinue").toBool());
+        QVERIFY(!ids(home->property("dailyMix").toList()).contains(playingId));
+        QVERIFY(home->property("showContinue").toBool());
         refreshed.clear();
+        // Hiding Continue listening allows dailyMix to claim the playing track.
         QVERIFY(configure(true, false, true));
         QTRY_VERIFY(refreshed.size() > 0);
+        QTRY_VERIFY(ids(home->property("dailyMix").toList()).contains(playingId));
         QCOMPARE(home->property("dailyMix").toList(), stableMix);
     }
 
@@ -4575,6 +4579,8 @@ private slots:
         QVERIFY(expandedWidth > 100);
         QVERIFY(QMetaObject::invokeMethod(sidebarToggle, "click"));
         QTRY_VERIFY(window->property("sidebarCollapsed").toBool());
+        QVERIFY(!sidebarToggle->property("active").toBool());
+        QVERIFY(!sidebarToggle->hasActiveFocus());
         QTRY_COMPARE(sidebar->width(), 64.0);
         auto *collapsedLogo = item(window->contentItem(), "collapsedSidebarLogo");
         QVERIFY(collapsedLogo && collapsedLogo->isVisible());
@@ -4773,23 +4779,29 @@ private slots:
         QTRY_COMPARE(home->property("added").toList().size(), 1);
         QVERIFY(home->property("dailyMix").toList().isEmpty());
 
-        // Customization rebuilds delegates; keyboard focus must follow the
-        // same section so repeated moves and toggles remain usable.
+        // Customization rebuilds delegates; Continue listening stays pinned at the top
+        // while keyboard focus follows movable sections across repeated moves and toggles.
         auto *customize = item(window->contentItem(), "homeCustomizeButton");
         QVERIFY(customize);
         QVERIFY(QMetaObject::invokeMethod(customize, "click"));
-        auto *down = item(window->contentItem(), "homeSectionDown_continue");
+        auto *contPin = item(window->contentItem(), "homeSectionPin_continue");
+        auto *contUp = item(window->contentItem(), "homeSectionUp_continue");
+        auto *contDown = item(window->contentItem(), "homeSectionDown_continue");
+        QVERIFY(contPin && contUp && contDown);
+        QVERIFY(contPin->property("checked").toBool());
+        QVERIFY(!contPin->isEnabled());
+        QVERIFY(!contUp->isEnabled());
+        QVERIFY(!contDown->isEnabled());
+        auto *down = item(window->contentItem(), "homeSectionDown_recent");
         QVERIFY(down);
         down->forceActiveFocus();
         QTest::keyClick(window, Qt::Key_Space);
-        QTRY_VERIFY(item(window->contentItem(), "homeSectionDown_continue")->hasActiveFocus());
-        QTest::keyClick(window, Qt::Key_Space);
-        QTRY_VERIFY(item(window->contentItem(), "homeSectionDown_continue")->hasActiveFocus());
-        auto *pin = item(window->contentItem(), "homeSectionPin_continue");
+        QTRY_VERIFY(item(window->contentItem(), "homeSectionDown_recent")->hasActiveFocus());
+        auto *pin = item(window->contentItem(), "homeSectionPin_recent");
         QVERIFY(pin);
         pin->forceActiveFocus();
         QTest::keyClick(window, Qt::Key_Space);
-        QTRY_VERIFY(item(window->contentItem(), "homeSectionPin_continue")->hasActiveFocus());
+        QTRY_VERIFY(item(window->contentItem(), "homeSectionPin_recent")->hasActiveFocus());
         auto *visible = item(window->contentItem(), "homeSectionVisible_continue");
         QVERIFY(visible);
         visible->forceActiveFocus();
@@ -4797,7 +4809,7 @@ private slots:
         QTRY_VERIFY(item(window->contentItem(), "homeSectionVisible_continue")->hasActiveFocus());
         QVERIFY(!backend.hasCurrentTrack());
         // Legacy interleaved storage must edit in the same pinned-first order
-        // as Home, without allowing either group to cross its boundary.
+        // as Home (with continue always first), without allowing either group to cross its boundary.
         QVariantMap interleaved = savedPreferences;
         QVariantList interleavedSections = interleaved.value("sections").toList();
         for (QVariant &entry : interleavedSections) {
@@ -4821,13 +4833,14 @@ private slots:
         };
         QCoreApplication::processEvents();
         auto rowY = [&](const char *name) { return editorItem(name)->parentItem()->mapToScene(QPointF()).y(); };
+        QVERIFY(rowY("homeSectionPin_continue") < rowY("homeSectionPin_recent"));
         QVERIFY(rowY("homeSectionPin_recent") < rowY("homeSectionPin_dailyMix"));
-        QVERIFY(rowY("homeSectionPin_dailyMix") < rowY("homeSectionPin_continue"));
+        QVERIFY(!editorItem("homeSectionUp_continue")->isEnabled());
+        QVERIFY(!editorItem("homeSectionDown_continue")->isEnabled());
         QVERIFY(!editorItem("homeSectionUp_recent")->isEnabled());
         QVERIFY(!editorItem("homeSectionDown_dailyMix")->isEnabled());
-        QVERIFY(!editorItem("homeSectionUp_continue")->isEnabled());
         const QVariantMap beforeBoundaryMove = backend.homePreferences();
-        QVERIFY(QMetaObject::invokeMethod(home, "moveSection", Q_ARG(QVariant, 1), Q_ARG(QVariant, 1)));
+        QVERIFY(QMetaObject::invokeMethod(home, "moveSection", Q_ARG(QVariant, 2), Q_ARG(QVariant, 1)));
         QCOMPARE(backend.homePreferences(), beforeBoundaryMove);
         QSignalSpy queueResets(backend.queueModel(), &QAbstractItemModel::modelReset);
         QSignalSpy queueInserts(backend.queueModel(), &QAbstractItemModel::rowsInserted);
@@ -4844,7 +4857,8 @@ private slots:
         QTRY_VERIFY(editorItem("homeSectionPin_dailyMix")->hasActiveFocus());
         QTRY_VERIFY(focusedControlInViewport("homeSectionPin_dailyMix"));
         const auto afterUnpin = backend.homePreferences().value("sections").toList();
-        QCOMPARE(afterUnpin.first().toMap().value("id").toString(), QString("recent"));
+        QCOMPARE(afterUnpin.at(0).toMap().value("id").toString(), QString("continue"));
+        QCOMPARE(afterUnpin.at(1).toMap().value("id").toString(), QString("recent"));
         QCOMPARE(afterUnpin.last().toMap().value("id").toString(), QString("dailyMix"));
         auto *moveUnpinned = editorItem("homeSectionUp_dailyMix");
         moveUnpinned->forceActiveFocus();
@@ -4858,7 +4872,8 @@ private slots:
         QTRY_VERIFY(editorItem("homeSectionPin_dailyMix")->hasActiveFocus());
         QTRY_VERIFY(focusedControlInViewport("homeSectionPin_dailyMix"));
         const auto afterRepin = backend.homePreferences().value("sections").toList();
-        QCOMPARE(afterRepin.at(1).toMap().value("id").toString(), QString("dailyMix"));
+        QCOMPARE(afterRepin.at(0).toMap().value("id").toString(), QString("continue"));
+        QCOMPARE(afterRepin.at(2).toMap().value("id").toString(), QString("dailyMix"));
         {
             Database reopened;
             QString error;
@@ -4922,19 +4937,20 @@ private slots:
         QTRY_VERIFY(home->property("discovery").toList().isEmpty());
         const qint64 queueItem = backend.currentQueueItemId();
         const int queueSize = backend.queueModel()->rowCount();
-        QVERIFY(playerFavorite->isEnabled());
+        auto *homeFavorite = item(window->contentItem(), "homePlayerFavoriteBtn");
+        QVERIFY(homeFavorite && homeFavorite->isEnabled());
         QVERIFY(!backend.currentTrackFavorite());
-        playerFavorite->forceActiveFocus();
+        homeFavorite->forceActiveFocus();
         QTest::keyClick(window, Qt::Key_Space);
         QTRY_VERIFY(backend.currentTrackFavorite());
-        QVERIFY(playerFavorite->property("active").toBool());
+        QVERIFY(homeFavorite->property("active").toBool());
         QCOMPARE(backend.favoritesModel()->rowCount(), 1);
         QCOMPARE(backend.currentQueueItemId(), queueItem);
         QCOMPARE(backend.queueModel()->rowCount(), queueSize);
         QCOMPARE(backend.playbackStatus(), QString("playing"));
-        auto *playerArea = item(window->contentItem(), "playerTrackArea");
-        QVERIFY(playerArea);
-        const QPoint playerPoint = playerArea->mapToScene(QPointF(10, 10)).toPoint();
+        auto *homeCover = item(window->contentItem(), "homePlayerCoverArt");
+        QVERIFY(homeCover);
+        const QPoint playerPoint = homeCover->mapToScene(QPointF(20, 20)).toPoint();
         QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, playerPoint);
         auto *trackMenu = window->findChild<QObject *>("trackContextMenu");
         QVERIFY(trackMenu);
@@ -4969,8 +4985,8 @@ private slots:
         refreshed.clear();
         QVERIFY(backend.setHomePreferences(mixPinned));
         QTRY_VERIFY(refreshed.count() > 0);
-        QTRY_COMPARE(home->property("dailyMix").toList().size(), 1);
-        QVERIFY(!home->property("showContinue").toBool());
+        // Continue listening stays pinned at the top and retains priority while visible.
+        QTRY_VERIFY(home->property("showContinue").toBool());
         QCOMPARE(backend.currentQueueItemId(), queueItem);
         refreshed.clear();
         QVERIFY(backend.setHomePreferences(savedPreferences));
@@ -4978,13 +4994,21 @@ private slots:
         QTRY_VERIFY(home->property("showContinue").toBool());
         QVERIFY(home->property("dailyMix").toList().isEmpty());
         QVERIFY(QMetaObject::invokeMethod(window, "selectView", Q_ARG(QVariant, QVariant(0))));
+        // Switching away from Home pulls the bottom player bar back up.
+        auto *playerBar = item(window->contentItem(), "playerBar");
+        QVERIFY(playerBar);
+        QTRY_VERIFY(!window->property("homePlayerDocked").toBool());
+        QTRY_COMPARE(playerBar->height(), 92.0);
         // Enter a newly created Home with a current track and an unavailable
-        // database: Resume/Pause must work during its first load and failure.
+        // database: Resume/Pause must work during its first load and failure,
+        // while the bottom player bar docks into the Home player pane.
         QVERIFY(QFile::rename(dbPath, heldDbPath));
         QVERIFY(QMetaObject::invokeMethod(window, "selectView", Q_ARG(QVariant, QVariant(5))));
         QTRY_VERIFY(item(window->contentItem(), "homeView"));
         home = item(window->contentItem(), "homeView");
         QCOMPARE(backend.homeRecommendationsState(), QString("loading"));
+        QVERIFY(window->property("homePlayerDocked").toBool());
+        QTRY_COMPARE(playerBar->height(), 0.0);
         auto *resume = item(window->contentItem(), "homeResumeButton");
         QVERIFY(resume && resume->isVisible());
         auto *continueEmpty = item(window->contentItem(), "homeEmpty_continue");
@@ -4996,17 +5020,28 @@ private slots:
         QCOMPARE(retry->property("text").toString(), QString("Retry"));
         QVERIFY(resume->isVisible());
         QVERIFY(!continueEmpty->isVisible());
+        // Artwork / Visualizer selector on Home player pane switches visual stage cleanly.
+        auto *artBtn = item(window->contentItem(), "homePlayerArtBtn");
+        auto *vizBtn = item(window->contentItem(), "homePlayerVizBtn");
+        auto *artItem = item(window->contentItem(), "homePlayerCoverArt");
+        auto *vizFrame = item(window->contentItem(), "homePlayerVisualizerFrame");
+        QVERIFY(artBtn && vizBtn && artItem && vizFrame);
+        QVERIFY(artItem->isVisible() && !vizFrame->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(vizBtn, "click"));
+        QTRY_VERIFY(!artItem->isVisible() && vizFrame->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(artBtn, "click"));
+        QTRY_VERIFY(artItem->isVisible() && !vizFrame->isVisible());
         QVERIFY(QMetaObject::invokeMethod(resume, "click"));
         QTRY_COMPARE(backend.playbackStatus(), QString("paused"));
-        auto *miniRibbon = item(window->contentItem(), "miniBarVisualizer");
-        auto *pausedRibbon = item(window->contentItem(), "pausedPlayerRibbon");
-        QVERIFY(miniRibbon && pausedRibbon);
-        QTRY_VERIFY(pausedRibbon->isVisible());
-        QTRY_VERIFY_WITH_TIMEOUT(!miniRibbon->property("active").toBool(), 2000);
-        QVERIFY(pausedRibbon->opacity() > 0);
+        auto *homeMiniRibbon = item(window->contentItem(), "homeMiniBarVisualizer");
+        auto *homePausedRibbon = item(window->contentItem(), "homePausedPlayerRibbon");
+        QVERIFY(homeMiniRibbon && homePausedRibbon);
+        QTRY_VERIFY(homePausedRibbon->isVisible());
+        QTRY_VERIFY_WITH_TIMEOUT(!homeMiniRibbon->property("active").toBool(), 2000);
+        QVERIFY(homePausedRibbon->opacity() > 0);
         QVERIFY(QMetaObject::invokeMethod(resume, "click"));
         QTRY_COMPARE(backend.playbackStatus(), QString("playing"));
-        QTRY_VERIFY(miniRibbon->property("active").toBool());
+        QTRY_VERIFY(homeMiniRibbon->property("active").toBool());
         QCOMPARE(backend.currentQueueItemId(), queueItem);
         QCOMPARE(backend.queueModel()->rowCount(), queueSize);
         QVERIFY(QFile::rename(heldDbPath, dbPath));
@@ -5015,6 +5050,41 @@ private slots:
         QVERIFY(resume->isVisible());
         QCOMPARE(backend.currentQueueItemId(), queueItem);
         QCOMPARE(backend.playbackStatus(), QString("playing"));
+
+        // Background Home refresh keeps homeSelectionNotice visible without flashing homeSnapshotStatus.
+        auto *selectionNotice = item(window->contentItem(), "homeSelectionNotice");
+        QVERIFY(selectionNotice && selectionNotice->isVisible());
+        backend.requestHomeRecommendations();
+        QVERIFY(selectionNotice->isVisible());
+        QVERIFY(!status->isVisible());
+        QTRY_COMPARE(backend.homeRecommendationsState(), QString("ready"));
+
+        // Scrolling past the Home hero hands off smoothly to the regular bottom player bar,
+        // and scrolling back to the top docks it into the Home hero again.
+        auto *homePane = item(window->contentItem(), "homePlayerPane");
+        auto *homeScroll = item(window->contentItem(), "homeScroller");
+        QVERIFY(homePane && homeScroll);
+        QVERIFY(!home->property("heroScrolledOut").toBool());
+        QVERIFY(window->property("homePlayerDocked").toBool());
+        homeScroll->setProperty("contentY", 260.0);
+        QTRY_VERIFY(home->property("heroScrolledOut").toBool());
+        QTRY_VERIFY(!window->property("homePlayerDocked").toBool());
+        QTRY_COMPARE(playerBar->height(), 92.0);
+        homeScroll->setProperty("contentY", 0.0);
+        QTRY_VERIFY(!home->property("heroScrolledOut").toBool());
+        QTRY_VERIFY(window->property("homePlayerDocked").toBool());
+        QTRY_COMPARE(playerBar->height(), 0.0);
+
+        // Verify Home player card stays strictly within bounds at minimum window width (780x560).
+        const int savedW = window->width();
+        const int savedH = window->height();
+        window->resize(780, 560);
+        QTRY_VERIFY(homePane->width() > 400.0 && homePane->width() < 660.0);
+        auto *homeQueueBtn = item(window->contentItem(), "homeQueueBtn");
+        QVERIFY(homeQueueBtn);
+        QVERIFY(homeQueueBtn->mapToItem(homePane, QPointF(homeQueueBtn->width(), 0)).x() <= homePane->width() + 0.5);
+        QVERIFY(vizBtn->mapToItem(homePane, QPointF(vizBtn->width(), 0)).x() <= homePane->width() + 0.5);
+        window->resize(savedW, savedH);
 
         // Switch library views with 1-5, toggle Visualizer Stage overlay with V,
         // and open/close the Settings modal sheet with Ctrl+, / Escape without losing library view.
@@ -5058,6 +5128,16 @@ private slots:
         QTRY_VERIFY(nowPlayingPane->isVisible());
         QCOMPARE(window->property("nowPlayingTab").toInt(), 1);
         QVERIFY(item(nowPlayingPane, "lyricsPane") && item(nowPlayingPane, "lyricsPane")->isVisible());
+
+        // Pressing V inside Now Playing toggles the embedded Visualizer in-place without closing the pane.
+        QVERIFY(!window->property("nowPlayingVisualizer").toBool());
+        QTest::keyClick(window, Qt::Key_V);
+        QTRY_VERIFY(window->property("nowPlayingVisualizer").toBool());
+        QVERIFY(nowPlayingPane->isVisible());
+        QVERIFY(!vizOverlay->isVisible());
+        QTest::keyClick(window, Qt::Key_V);
+        QTRY_VERIFY(!window->property("nowPlayingVisualizer").toBool());
+        QVERIFY(nowPlayingPane->isVisible());
         QVERIFY(!vizOverlay->isVisible());
         QVERIFY(!queuePane->isVisible());
 
@@ -5332,6 +5412,36 @@ private slots:
             QVERIFY(tid != excludedId);
             QVERIFY2(genreById.value(tid) != "Country", "Unplayed tail still contained skipped genre Country");
         }
+
+        // 5b. Endless Supermix auto-replenishes before reaching the end of the 25-track wave
+        //     and keeps steering away from skipped genres while respecting exclusions.
+        const int countBeforeEnd = backend.queueModel()->rowCount();
+        QVERIFY(countBeforeEnd >= 10);
+        const qint64 nearEndQid = backend.queueModel()->data(
+            backend.queueModel()->index(countBeforeEnd - 2, 0), QueueListModel::QueueItemIdRole).toLongLong();
+        backend.playQueueItem(nearEndQid);
+        backend.nextTrack(); // Advances to former last track and triggers endless refill.
+        QVERIFY2(backend.queueModel()->rowCount() > countBeforeEnd,
+                 "Expected Supermix to auto-replenish when approaching end of queue");
+        const int replenishedCount = backend.queueModel()->rowCount();
+        backend.nextTrack(); // Advances cleanly past the original 25-track boundary.
+        QVERIFY(backend.hasCurrentTrack());
+        QVERIFY(backend.currentQueueIndex() >= countBeforeEnd - 1);
+        for (int i = countBeforeEnd; i < replenishedCount; ++i) {
+            const qint64 tid = backend.queueModel()->data(
+                backend.queueModel()->index(i, 0), QueueListModel::TrackIdRole).toLongLong();
+            QVERIFY(tid != excludedId);
+        }
+
+        // 5c. Replay Mix remains a finite curated daily mix (does not endlessly auto-replenish).
+        backend.playMix("replay");
+        const int replayCount = backend.queueModel()->rowCount();
+        QVERIFY(replayCount >= 10);
+        const qint64 replayLastQid = backend.queueModel()->data(
+            backend.queueModel()->index(replayCount - 1, 0), QueueListModel::QueueItemIdRole).toLongLong();
+        backend.playQueueItem(replayLastQid);
+        backend.nextTrack();
+        QCOMPARE(backend.queueModel()->rowCount(), replayCount);
 
         // 6. Clearing queue clears activeMixId and activeMixAdaptation.
         backend.clearQueue();

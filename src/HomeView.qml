@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Omelody 1.0
 
 Item {
     id: root
@@ -10,9 +11,20 @@ Item {
     property color mutedColor
     property color panelColor
     property color surfaceColor
+    property color borderColor: Qt.alpha(appForeground, 0.14)
+    property color selectionColor: Qt.alpha(appForeground, 0.12)
     property color appAccent
     property color appAccentForeground
+    property bool appLight: false
+    property bool compactLayout: false
     property bool reducedMotion: false
+    property bool windowActive: true
+    property bool playerDocked: true
+    property string playerVisualMode: "artwork"
+    property bool queueOpen: false
+    property bool nowPlayingOpen: false
+    property bool lyricsOpen: false
+    property bool visualizerOpen: false
     property var recent: []
     property var added: []
     // View-only: selecting a period never changes saved Home preferences.
@@ -39,6 +51,14 @@ Item {
         previewMixId = mixId
         mixPreviewPopup.open()
     }
+    function formatPlayerTime(seconds) {
+        if (seconds === undefined || seconds === null || seconds < 0 || isNaN(seconds))
+            return "—:—"
+        const total = Math.floor(seconds)
+        const mins = Math.floor(total / 60)
+        const secs = total % 60
+        return mins + ":" + (secs < 10 ? "0" + secs : "" + secs)
+    }
     function formatTrackDuration(seconds) {
         if (!seconds || seconds <= 0)
             return ""
@@ -52,10 +72,24 @@ Item {
     signal genreRequested(string tag)
     signal nowPlayingRequested()
     signal lyricsRequested()
+    signal visualizerRequested()
+    signal eqRequested()
+    signal miniPlayerRequested()
+    signal queueRequested()
+    signal currentTrackMenuRequested()
+    signal playerVisualModeSelected(string mode)
     property bool customizing: false
     readonly property var preferences: backend.homePreferences
     readonly property bool compact: preferences.density === "compact"
     readonly property bool allSectionsHidden: !preferences.sections.some(s => s.visible)
+    readonly property bool continueSectionVisible: {
+        const sections = preferences && preferences.sections ? preferences.sections : []
+        for (let i = 0; i < sections.length; ++i)
+            if (sections[i].id === "continue")
+                return Boolean(sections[i].visible)
+        return true
+    }
+    property bool heroScrolledOut: false
     property var refreshedCurrentTrackId: 0
     property bool showContinue: false
     property bool snapshotApplied: false
@@ -181,6 +215,7 @@ Item {
     function updateSection(index, field, value) {
         const sections = displayedSections().map(s => ({ id: s.id, visible: s.visible, pinned: s.pinned }))
         if (index < 0 || index >= sections.length) return
+        if (sections[index].id === "continue" && field === "pinned") return
         sections[index][field] = value
         if (field === "pinned") {
             const item = sections.splice(index, 1)[0]
@@ -193,7 +228,9 @@ Item {
         const sections = displayedSections().map(s => ({ id: s.id, visible: s.visible, pinned: s.pinned }))
         const target = index + delta
         if (index < 0 || index >= sections.length || Math.abs(delta) !== 1
-                || target < 0 || target >= sections.length || sections[index].pinned !== sections[target].pinned)
+                || target < 0 || target >= sections.length
+                || sections[index].id === "continue" || sections[target].id === "continue"
+                || sections[index].pinned !== sections[target].pinned)
             return
         const item = sections.splice(index, 1)[0]
         sections.splice(target, 0, item)
@@ -201,7 +238,9 @@ Item {
     }
     function displayedSections() {
         const sections = preferences.sections.slice()
-        return sections.filter(s => s.pinned).concat(sections.filter(s => !s.pinned))
+        const cont = sections.filter(s => s.id === "continue").map(s => ({ id: s.id, visible: s.visible, pinned: true }))
+        const others = sections.filter(s => s.id !== "continue")
+        return cont.concat(others.filter(s => s.pinned)).concat(others.filter(s => !s.pinned))
     }
     function restoreCustomizationFocus(sectionId, control) {
         Qt.callLater(function() {
@@ -324,28 +363,771 @@ Item {
         ScrollBar.vertical: ScrollBar { }
         SmoothWheelScroll { flickable: scroller; reducedMotion: root.reducedMotion }
 
+        onHeightChanged: {
+            if (root.customizing && focusScrollTimer.target && focusScrollTimer.target.activeFocus)
+                focusScrollTimer.restart()
+        }
+        onContentYChanged: {
+            if (!root.continueSectionVisible) {
+                root.heroScrolledOut = false
+                return
+            }
+            const showThreshold = Math.max(96, heroCard.height * 0.65)
+            const hideThreshold = Math.max(52, heroCard.height * 0.42)
+            if (!root.heroScrolledOut && contentY > showThreshold)
+                root.heroScrolledOut = true
+            else if (root.heroScrolledOut && contentY < hideThreshold)
+                root.heroScrolledOut = false
+        }
+
         ColumnLayout {
             id: content
             x: 28
-            y: 28
+            y: 22
             width: Math.max(0, scroller.width - 56)
             spacing: 22
-            RowLayout {
+
+            // Central Home Player Hero: lives at the top of Home and scrolls naturally away,
+            // handing off smoothly to the regular bottom player bar once scrolled out of view.
+            Rectangle {
+                id: heroCard
+                objectName: "homePlayerPane"
+                visible: root.continueSectionVisible
                 Layout.fillWidth: true
-                spacing: 12
-                Label {
-                    objectName: "homeSelectionNotice"
-                    visible: !root.allSectionsHidden && backend.homeRecommendationsState === "ready"
-                    text: qsTr("Home shows limited selections; earlier visible sections take priority. Rediscovery and Daily Mix use samples.")
-                    color: root.secondaryText
-                    font.pixelSize: 12
-                    wrapMode: Text.WordWrap
-                    Layout.fillWidth: true
+                readonly property color heroAccent: backend.currentArtworkAccent !== "" ? backend.currentArtworkAccent : root.appAccent
+                readonly property bool visualIsVisualizer: root.playerVisualMode === "visualizer"
+                readonly property bool narrowCard: width < 660
+                readonly property bool compactTools: width < 680
+                readonly property bool ribbonAvailable: visible && !visualIsVisualizer && root.playerDocked && root.windowActive && !root.visualizerOpen
+                readonly property bool ribbonLive: ribbonAvailable && backend.playing
+                readonly property bool stageVizLive: visible && visualIsVisualizer && root.playerDocked && root.windowActive && !root.visualizerOpen && backend.playing
+                property bool ribbonSettling: false
+                onRibbonLiveChanged: {
+                    if (!ribbonLive && ribbonAvailable && backend.playbackStatus === "paused" && !root.reducedMotion) {
+                        ribbonSettling = true
+                        homeRibbonSettleTimer.restart()
+                    } else {
+                        homeRibbonSettleTimer.stop()
+                        ribbonSettling = false
+                    }
                 }
-                Item {
-                    visible: !(!root.allSectionsHidden && backend.homeRecommendationsState === "ready")
-                    Layout.fillWidth: true
+                implicitHeight: heroOuterCol.implicitHeight + (heroCard.narrowCard ? 24 : (root.compact ? 26 : 36))
+                radius: heroCard.narrowCard ? 14 : 18
+                color: root.panelColor
+                border.width: 1
+                border.color: Qt.alpha(heroAccent, 0.34)
+                clip: true
+
+                Timer {
+                    id: homeRibbonSettleTimer
+                    interval: 360
+                    onTriggered: heroCard.ribbonSettling = false
                 }
+
+                // Subtle ambient artwork-tinted wash
+                Rectangle {
+                    anchors.fill: parent
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0.0; color: Qt.alpha(heroCard.heroAccent, 0.20) }
+                        GradientStop { position: 0.55; color: Qt.alpha(heroCard.heroAccent, 0.05) }
+                        GradientStop { position: 1.0; color: "transparent" }
+                    }
+                }
+
+                // Paused subtle baseline ribbon (Artwork mode, mirrors bottom playerBar)
+                Row {
+                    id: homePausedRibbon
+                    objectName: "homePausedPlayerRibbon"
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: 2
+                    opacity: heroCard.ribbonAvailable && backend.playbackStatus === "paused"
+                             && backend.hasCurrentTrack ? (root.appLight ? 0.24 : 0.36) : 0
+                    visible: opacity > 0.001
+                    Behavior on opacity {
+                        NumberAnimation { duration: root.reducedMotion ? 0 : 360; easing.type: Easing.OutCubic }
+                    }
+                    Repeater {
+                        model: 48
+                        delegate: Item {
+                            required property int index
+                            width: homePausedRibbon.width / 48
+                            height: homePausedRibbon.height
+                            Rectangle {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                width: Math.max(2, parent.width * 0.52)
+                                height: parent.height
+                                radius: 1
+                                color: homeMiniRibbon.primaryColor
+                                opacity: 0.28 * (0.25 + 0.75 * Math.cos(Math.abs(index - 23.5) / 23.5 * 1.38))
+                            }
+                        }
+                    }
+                }
+
+                // Live subtle spectrum ribbon along bottom edge in Artwork mode
+                VisualizerView {
+                    id: homeMiniRibbon
+                    objectName: "homeMiniBarVisualizer"
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: 42
+                    miniMode: true
+                    engine: backend.audioEngine
+                    accent: backend.visualizerPalette === "theme"
+                            ? root.appAccent
+                            : heroCard.heroAccent
+                    background: "transparent"
+                    colorPalette: backend.visualizerPalette
+                    customColor: backend.visualizerCustomColor
+                    sensitivity: backend.visualizerSensitivity
+                    reducedMotion: root.reducedMotion
+                    active: heroCard.ribbonLive || heroCard.ribbonSettling
+                    opacity: heroCard.ribbonLive ? (root.appLight ? 0.24 : 0.36) : 0.0
+                    visible: opacity > 0.01
+
+                    Behavior on opacity {
+                        NumberAnimation {
+                            duration: root.reducedMotion ? 0 : 360
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+                }
+
+                ColumnLayout {
+                    id: heroOuterCol
+                    anchors.fill: parent
+                    anchors.margins: heroCard.narrowCard ? 12 : (root.compact ? 14 : 18)
+                    spacing: heroCard.narrowCard ? 10 : 14
+
+                    // Top tier: Visual Stage (Artwork / Visualizer) + Metadata & Seek Bar
+                    RowLayout {
+                        id: heroOuterRow
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        spacing: heroCard.narrowCard ? 12 : (root.compact ? 16 : 22)
+
+                        // Left visual stage: scales gracefully across wide, medium, and narrow widths
+                        Item {
+                            id: heroVisualStage
+                            objectName: "homePlayerVisualStage"
+                            readonly property int stageH: heroCard.narrowCard
+                                                          ? 92
+                                                          : Math.min(root.compact ? 132 : 164, Math.max(104, Math.round(root.height * 0.27)))
+                            Layout.preferredWidth: heroCard.visualIsVisualizer
+                                                   ? (heroCard.narrowCard
+                                                      ? 144
+                                                      : Math.min(root.compact ? 250 : 320, Math.max(180, Math.round(heroCard.width * 0.34))))
+                                                   : stageH
+                            Layout.preferredHeight: stageH
+                            Layout.alignment: Qt.AlignVCenter
+
+                            Behavior on Layout.preferredWidth {
+                                NumberAnimation {
+                                    duration: root.reducedMotion ? 0 : 180
+                                    easing.type: Easing.OutCubic
+                                }
+                            }
+
+                            CoverArt {
+                                objectName: "homePlayerCoverArt"
+                                anchors.fill: parent
+                                visible: !heroCard.visualIsVisualizer
+                                artworkUrl: backend.currentArtworkUrl
+                                accentColor: backend.currentArtworkAccent
+                                fallbackAccent: root.appAccent
+                                cornerRadius: heroCard.narrowCard ? 10 : 13
+                                glyphSize: heroCard.narrowCard ? 30 : 44
+                                decodeSize: 360
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: function(mouse) {
+                                        if (mouse.button === Qt.RightButton && backend.hasCurrentTrack)
+                                            root.currentTrackMenuRequested()
+                                        else
+                                            root.nowPlayingRequested()
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                id: heroVizFrame
+                                objectName: "homePlayerVisualizerFrame"
+                                anchors.fill: parent
+                                visible: heroCard.visualIsVisualizer
+                                radius: heroCard.narrowCard ? 10 : 13
+                                clip: true
+                                color: root.appBackground
+                                border.width: 1
+                                border.color: Qt.alpha(homeStageViz.primaryColor, 0.42)
+
+                                VisualizerView {
+                                    id: homeStageViz
+                                    objectName: "homeStageVisualizer"
+                                    anchors.fill: parent
+                                    engine: backend.audioEngine
+                                    accent: backend.visualizerPalette === "theme"
+                                            ? root.appAccent
+                                            : heroCard.heroAccent
+                                    background: root.appBackground
+                                    mode: backend.visualizerMode
+                                    reducedMotion: root.reducedMotion
+                                    colorPalette: backend.visualizerPalette
+                                    customColor: backend.visualizerCustomColor
+                                    sensitivity: backend.visualizerSensitivity
+                                    barStyle: backend.visualizerBarStyle
+                                    peakCaps: backend.visualizerPeakCaps
+                                    showGrid: backend.visualizerShowGrid
+                                    bloomSpin: backend.visualizerBloomSpin
+                                    trackTitle: backend.hasCurrentTrack ? backend.currentTitle : ""
+                                    trackArtist: backend.hasCurrentTrack ? backend.currentArtist : ""
+                                    hideCenterBanner: true
+                                    active: heroCard.stageVizLive
+                                    visible: backend.visualizerMode !== 4 && backend.visualizerMode !== 5
+                                }
+
+                                Loader {
+                                    anchors.fill: parent
+                                    active: heroCard.visualIsVisualizer
+                                            && (backend.visualizerMode === 4 || backend.visualizerMode === 5)
+                                            && root.playerDocked && root.windowActive && !root.visualizerOpen
+                                    sourceComponent: ShaderEffect {
+                                        property real uTime: homeStageViz.shaderTime
+                                        property real uBass: homeStageViz.bassLevel
+                                        property real uMid: homeStageViz.midLevel
+                                        property real uTreble: homeStageViz.trebleLevel
+                                        property real uRms: homeStageViz.rmsLevel
+                                        property real uAspect: height > 0 ? width / height : 1.0
+                                        property color uAccent: homeStageViz.primaryColor
+                                        property color uBg: root.appBackground
+                                        fragmentShader: backend.visualizerMode === 4
+                                                        ? "qrc:/shaders/nebula.frag.qsb"
+                                                        : "qrc:/shaders/tunnel.frag.qsb"
+                                    }
+                                }
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    visible: !backend.playing
+                                    color: Qt.alpha(root.appBackground, 0.48)
+                                    Row {
+                                        anchors.centerIn: parent
+                                        spacing: 6
+                                        Icon {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            name: "waveform"
+                                            size: 16
+                                            color: root.appAccent
+                                        }
+                                        Label {
+                                            visible: !heroCard.narrowCard
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: backend.hasCurrentTrack ? qsTr("Paused") : qsTr("Visualizer")
+                                            font.pixelSize: 11
+                                            font.bold: true
+                                            color: root.appForeground
+                                        }
+                                    }
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.visualizerRequested()
+                                }
+                            }
+                        }
+
+                        // Right metadata + seek column
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            Layout.alignment: Qt.AlignVCenter
+                            spacing: heroCard.narrowCard ? 5 : (root.compact ? 7 : 9)
+
+                            // Status badge + Artwork/Visualizer selector
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                spacing: 8
+
+                                Label {
+                                    text: backend.playing
+                                          ? qsTr("NOW PLAYING")
+                                          : (backend.hasCurrentTrack ? qsTr("CONTINUE LISTENING") : qsTr("READY TO PLAY"))
+                                    color: root.appAccent
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                    font.letterSpacing: 1
+                                    elide: Text.ElideRight
+                                    Layout.minimumWidth: 0
+                                }
+
+                                Rectangle {
+                                    visible: !heroCard.narrowCard && backend.hasCurrentTrack && backend.currentAudioBadge !== ""
+                                    radius: 8
+                                    color: backend.currentIsLossless
+                                           ? Qt.alpha(root.appAccent, 0.16)
+                                           : Qt.alpha(root.appForeground, 0.08)
+                                    border.color: backend.currentIsLossless
+                                                  ? Qt.alpha(root.appAccent, 0.36)
+                                                  : Qt.alpha(root.appForeground, 0.12)
+                                    implicitWidth: heroCodecLbl.implicitWidth + 12
+                                    implicitHeight: 18
+                                    Label {
+                                        id: heroCodecLbl
+                                        anchors.centerIn: parent
+                                        text: backend.currentCodec !== "" ? backend.currentCodec.toUpperCase() : backend.currentAudioBadge
+                                        font.pixelSize: 9
+                                        font.bold: true
+                                        color: backend.currentIsLossless ? root.appAccent : root.panelSecondaryText
+                                    }
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                // Segmented visual selector: full labels on wide/medium, compact icons on narrow
+                                Rectangle {
+                                    radius: 14
+                                    color: Qt.alpha(root.appForeground, 0.06)
+                                    border.width: 1
+                                    border.color: root.borderColor
+                                    implicitWidth: modeSegRow.implicitWidth + 4
+                                    implicitHeight: 28
+
+                                    RowLayout {
+                                        id: modeSegRow
+                                        anchors.centerIn: parent
+                                        spacing: 2
+
+                                        SleekButton {
+                                            objectName: "homePlayerArtBtn"
+                                            variant: "pill"
+                                            iconName: "disc"
+                                            iconSize: 12
+                                            text: heroCard.narrowCard ? "" : qsTr("Artwork")
+                                            tooltipText: qsTr("Artwork")
+                                            active: !heroCard.visualIsVisualizer
+                                            implicitHeight: 24
+                                            fontSize: 11
+                                            horizontalPadding: heroCard.narrowCard ? 8 : 9
+                                            focusPolicy: Qt.TabFocus
+                                            activeFocusOnTab: true
+                                            accentColor: root.appAccent
+                                            accentForeground: root.appAccentForeground
+                                            foregroundColor: root.appForeground
+                                            mutedColor: root.mutedColor
+                                            reducedMotion: root.reducedMotion
+                                            onClicked: root.playerVisualModeSelected("artwork")
+                                        }
+
+                                        SleekButton {
+                                            objectName: "homePlayerVizBtn"
+                                            variant: "pill"
+                                            iconName: "waveform"
+                                            iconSize: 12
+                                            text: heroCard.narrowCard ? "" : qsTr("Visualizer")
+                                            tooltipText: qsTr("Visualizer")
+                                            active: heroCard.visualIsVisualizer
+                                            implicitHeight: 24
+                                            fontSize: 11
+                                            horizontalPadding: heroCard.narrowCard ? 8 : 9
+                                            focusPolicy: Qt.TabFocus
+                                            activeFocusOnTab: true
+                                            accentColor: root.appAccent
+                                            accentForeground: root.appAccentForeground
+                                            foregroundColor: root.appForeground
+                                            mutedColor: root.mutedColor
+                                            reducedMotion: root.reducedMotion
+                                            onClicked: root.playerVisualModeSelected("visualizer")
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Track identity + Favorite button
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                spacing: 10
+
+                                CoverArt {
+                                    visible: heroCard.visualIsVisualizer && !heroCard.narrowCard
+                                    Layout.preferredWidth: 38
+                                    Layout.preferredHeight: 38
+                                    artworkUrl: backend.currentArtworkUrl
+                                    accentColor: backend.currentArtworkAccent
+                                    fallbackAccent: root.appAccent
+                                    cornerRadius: 6
+                                    glyphSize: 14
+                                    decodeSize: 80
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: root.nowPlayingRequested()
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    spacing: 2
+
+                                    Label {
+                                        text: backend.hasCurrentTrack ? backend.currentTitle : qsTr("Nothing playing")
+                                        color: root.appForeground
+                                        font.pixelSize: heroCard.narrowCard ? 16 : (root.compact ? 19 : 22)
+                                        font.bold: true
+                                        elide: Text.ElideRight
+                                        horizontalAlignment: Text.AlignLeft
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                            cursorShape: backend.hasCurrentTrack ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                            onClicked: function(mouse) {
+                                                if (!backend.hasCurrentTrack)
+                                                    return
+                                                if (mouse.button === Qt.RightButton)
+                                                    root.currentTrackMenuRequested()
+                                                else
+                                                    root.nowPlayingRequested()
+                                            }
+                                        }
+                                    }
+
+                                    Label {
+                                        text: backend.hasCurrentTrack
+                                              ? (backend.currentAlbum !== ""
+                                                 ? ((backend.currentArtist !== "" ? backend.currentArtist : qsTr("Unknown artist")) + " · " + backend.currentAlbum)
+                                                 : (backend.currentArtist !== "" ? backend.currentArtist : qsTr("Unknown artist")))
+                                              : qsTr("Choose a track from your library")
+                                        color: root.panelSecondaryText
+                                        font.pixelSize: heroCard.narrowCard ? 12 : 14
+                                        elide: Text.ElideRight
+                                        horizontalAlignment: Text.AlignLeft
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            enabled: backend.hasCurrentTrack && backend.currentAlbum !== ""
+                                            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                            onClicked: root.albumRequested(backend.currentAlbum, backend.currentArtist)
+                                        }
+                                    }
+                                }
+
+                                SleekIconButton {
+                                    objectName: "homePlayerFavoriteBtn"
+                                    Layout.preferredWidth: 34
+                                    Layout.preferredHeight: 34
+                                    enabled: backend.currentTrackInLibrary
+                                    focusPolicy: Qt.TabFocus
+                                    iconName: backend.currentTrackFavorite ? "heart-filled" : "heart"
+                                    iconSize: 16
+                                    active: backend.currentTrackFavorite
+                                    tooltipText: active ? qsTr("Remove from favorites") : qsTr("Add to favorites")
+                                    Accessible.name: tooltipText
+                                    accentColor: root.appAccent
+                                    foregroundColor: root.appForeground
+                                    mutedColor: root.mutedColor
+                                    reducedMotion: root.reducedMotion
+                                    onClicked: backend.toggleFavorite(backend.currentTrackId)
+                                }
+                            }
+
+                            // Seek bar
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                spacing: 8
+
+                                Label {
+                                    Layout.preferredWidth: 36
+                                    horizontalAlignment: Text.AlignRight
+                                    verticalAlignment: Text.AlignVCenter
+                                    text: root.formatPlayerTime(homeSeekSlider.pressed ? homeSeekSlider.value : backend.positionSeconds)
+                                    font.pixelSize: 11
+                                    color: root.panelSecondaryText
+                                }
+
+                                SleekSlider {
+                                    id: homeSeekSlider
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 60
+                                    Layout.preferredHeight: 20
+                                    accentColor: root.appAccent
+                                    trackColor: Qt.alpha(root.appForeground, 0.16)
+                                    from: 0
+                                    to: Math.max(1, backend.durationSeconds)
+                                    enabled: backend.hasCurrentTrack && backend.durationSeconds > 0
+                                    focusPolicy: Qt.NoFocus
+                                    value: pressed ? value : backend.positionSeconds
+                                    onPressedChanged: {
+                                        if (!pressed && enabled)
+                                            backend.seekPlayback(value)
+                                    }
+                                }
+
+                                Label {
+                                    Layout.preferredWidth: 36
+                                    verticalAlignment: Text.AlignVCenter
+                                    text: root.formatPlayerTime(backend.durationSeconds > 0 ? backend.durationSeconds : -1)
+                                    font.pixelSize: 11
+                                    color: root.panelSecondaryText
+                                }
+                            }
+                        }
+                    }
+
+                    // Bottom tier: Full-width transport + stage/output controls (never overflows at narrow widths)
+                    RowLayout {
+                        id: heroControlsRow
+                        objectName: "homePlayerControlsRow"
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        spacing: heroCard.compactTools ? 4 : 8
+
+                        SleekIconButton {
+                            Layout.preferredWidth: heroCard.compactTools ? 30 : 32
+                            Layout.preferredHeight: Layout.preferredWidth
+                            iconName: "shuffle"
+                            iconSize: 15
+                            active: backend.shuffle
+                            tooltipText: qsTr("Shuffle")
+                            accentColor: root.appAccent
+                            foregroundColor: root.appForeground
+                            mutedColor: root.mutedColor
+                            reducedMotion: root.reducedMotion
+                            onClicked: backend.toggleShuffle()
+                        }
+
+                        SleekIconButton {
+                            Layout.preferredWidth: heroCard.compactTools ? 30 : 32
+                            Layout.preferredHeight: Layout.preferredWidth
+                            enabled: backend.hasCurrentTrack
+                            iconName: "prev"
+                            iconSize: 15
+                            tooltipText: qsTr("Previous")
+                            accentColor: root.appAccent
+                            foregroundColor: root.appForeground
+                            mutedColor: root.appForeground
+                            reducedMotion: root.reducedMotion
+                            onClicked: backend.previousTrack()
+                        }
+
+                        AbstractButton {
+                            id: homePlayPauseBtn
+                            objectName: "homeResumeButton"
+                            implicitWidth: heroCard.compactTools ? 36 : 40
+                            implicitHeight: implicitWidth
+                            Layout.minimumWidth: implicitWidth
+                            Layout.preferredWidth: implicitWidth
+                            Layout.maximumWidth: implicitWidth
+                            Layout.preferredHeight: implicitWidth
+                            enabled: backend.hasCurrentTrack || backend.totalTrackCount > 0
+                            focusPolicy: Qt.TabFocus
+                            hoverEnabled: true
+                            Accessible.name: backend.playing ? qsTr("Pause") : qsTr("Resume")
+                            scale: down && enabled ? 0.92 : (hovered && enabled ? 1.06 : 1.0)
+                            Behavior on scale {
+                                NumberAnimation {
+                                    duration: root.reducedMotion ? 0 : 120
+                                    easing.type: Easing.OutCubic
+                                }
+                            }
+                            HoverHandler { cursorShape: homePlayPauseBtn.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                            background: Rectangle {
+                                radius: Math.round(width / 2)
+                                border.width: homePlayPauseBtn.activeFocus ? 2 : 0
+                                border.color: root.appForeground
+                                color: homePlayPauseBtn.enabled
+                                       ? (homePlayPauseBtn.hovered ? Qt.lighter(root.appAccent, 1.08) : root.appAccent)
+                                       : root.selectionColor
+                                Behavior on color { ColorAnimation { duration: root.reducedMotion ? 0 : 130 } }
+                            }
+                            contentItem: Item {
+                                Icon {
+                                    anchors.centerIn: parent
+                                    anchors.horizontalCenterOffset: backend.playing ? 0 : 1
+                                    name: backend.playing ? "pause" : "play"
+                                    size: heroCard.compactTools ? 15 : 17
+                                    color: homePlayPauseBtn.enabled ? root.appAccentForeground : root.mutedColor
+                                }
+                            }
+                            onClicked: {
+                                if (backend.hasCurrentTrack)
+                                    backend.playing ? backend.pausePlayback() : backend.resumePlayback()
+                                else
+                                    backend.togglePlayback()
+                            }
+                        }
+
+                        SleekIconButton {
+                            Layout.preferredWidth: heroCard.compactTools ? 30 : 32
+                            Layout.preferredHeight: Layout.preferredWidth
+                            enabled: backend.hasCurrentTrack
+                            iconName: "next"
+                            iconSize: 15
+                            tooltipText: qsTr("Next")
+                            accentColor: root.appAccent
+                            foregroundColor: root.appForeground
+                            mutedColor: root.appForeground
+                            reducedMotion: root.reducedMotion
+                            onClicked: backend.nextTrack()
+                        }
+
+                        SleekIconButton {
+                            Layout.preferredWidth: heroCard.compactTools ? 30 : 32
+                            Layout.preferredHeight: Layout.preferredWidth
+                            iconName: backend.repeatMode === "one" ? "repeat-one" : "repeat"
+                            iconSize: 15
+                            active: backend.repeatMode !== "off"
+                            tooltipText: qsTr("Repeat")
+                            accentColor: root.appAccent
+                            foregroundColor: root.appForeground
+                            mutedColor: root.mutedColor
+                            reducedMotion: root.reducedMotion
+                            onClicked: backend.cycleRepeat()
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        SleekIconButton {
+                            Layout.preferredWidth: heroCard.compactTools ? 30 : 32
+                            Layout.preferredHeight: Layout.preferredWidth
+                            iconName: "lyrics"
+                            iconSize: 15
+                            active: root.lyricsOpen
+                            tooltipText: qsTr("Lyrics") + " (L)"
+                            accentColor: root.appAccent
+                            foregroundColor: root.appForeground
+                            mutedColor: root.mutedColor
+                            reducedMotion: root.reducedMotion
+                            onClicked: root.lyricsRequested()
+                        }
+
+                        SleekIconButton {
+                            Layout.preferredWidth: heroCard.compactTools ? 30 : 32
+                            Layout.preferredHeight: Layout.preferredWidth
+                            iconName: "waveform"
+                            iconSize: 15
+                            active: root.visualizerOpen
+                            tooltipText: qsTr("Visualizer") + " (V)"
+                            accentColor: root.appAccent
+                            foregroundColor: root.appForeground
+                            mutedColor: root.mutedColor
+                            reducedMotion: root.reducedMotion
+                            onClicked: root.visualizerRequested()
+                        }
+
+                        SleekIconButton {
+                            Layout.preferredWidth: heroCard.compactTools ? 30 : 32
+                            Layout.preferredHeight: Layout.preferredWidth
+                            iconName: "eq"
+                            iconSize: 15
+                            active: backend.eqEnabled
+                            tooltipText: qsTr("Equalizer")
+                            accentColor: root.appAccent
+                            foregroundColor: root.appForeground
+                            mutedColor: root.mutedColor
+                            reducedMotion: root.reducedMotion
+                            onClicked: root.eqRequested()
+                        }
+
+                        SleekIconButton {
+                            Layout.preferredWidth: heroCard.compactTools ? 30 : 32
+                            Layout.preferredHeight: Layout.preferredWidth
+                            iconName: "mini"
+                            iconSize: 15
+                            tooltipText: qsTr("Mini-player")
+                            accentColor: root.appAccent
+                            foregroundColor: root.appAccent
+                            mutedColor: root.mutedColor
+                            reducedMotion: root.reducedMotion
+                            onClicked: root.miniPlayerRequested()
+                        }
+
+                        Rectangle {
+                            visible: !heroCard.compactTools
+                            Layout.preferredWidth: 1
+                            Layout.preferredHeight: 18
+                            color: root.borderColor
+                        }
+
+                        SleekIconButton {
+                            Layout.preferredWidth: heroCard.compactTools ? 30 : 32
+                            Layout.preferredHeight: Layout.preferredWidth
+                            iconName: backend.muted || backend.volume <= 0.001 ? "volume-muted" : "volume"
+                            iconSize: 15
+                            tooltipText: backend.muted ? qsTr("Unmute") : qsTr("Mute")
+                            accentColor: root.appAccent
+                            foregroundColor: root.appForeground
+                            mutedColor: backend.muted ? root.mutedColor : root.appForeground
+                            reducedMotion: root.reducedMotion
+                            onClicked: backend.toggleMute()
+                        }
+
+                        SleekSlider {
+                            visible: !heroCard.compactTools
+                            Layout.preferredWidth: 84
+                            Layout.maximumWidth: 96
+                            Layout.minimumWidth: 54
+                            accentColor: root.appAccent
+                            trackColor: Qt.alpha(root.appForeground, 0.16)
+                            from: 0
+                            to: 1
+                            focusPolicy: Qt.NoFocus
+                            value: pressed ? value : (backend.muted ? 0 : backend.volume)
+                            onMoved: backend.setVolume(value)
+                        }
+
+                        SleekButton {
+                            objectName: "homeQueueBtn"
+                            variant: "pill"
+                            active: root.queueOpen || root.nowPlayingOpen
+                            iconName: "queue"
+                            iconSize: 13
+                            text: String(backend.queueModel.count)
+                            implicitHeight: 28
+                            fontSize: 11
+                            horizontalPadding: 10
+                            accentColor: root.appAccent
+                            accentForeground: root.appAccentForeground
+                            foregroundColor: root.appForeground
+                            mutedColor: root.mutedColor
+                            reducedMotion: root.reducedMotion
+                            onClicked: root.queueRequested()
+                        }
+                    }
+                }
+            }
+
+            RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 12
+                    Label {
+                        objectName: "homeSelectionNotice"
+                        visible: !root.allSectionsHidden && (backend.homeRecommendationsState === "ready" || root.hasSnapshot)
+                        text: qsTr("Home shows limited selections; earlier visible sections take priority. Rediscovery and Daily Mix use samples.")
+                        color: root.secondaryText
+                        font.pixelSize: 12
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+                    Item {
+                        visible: !(!root.allSectionsHidden && (backend.homeRecommendationsState === "ready" || root.hasSnapshot))
+                        Layout.fillWidth: true
+                    }
                 SleekButton {
                     objectName: "homeRefreshButton"
                     text: backend.homeRecommendationsState === "error" ? qsTr("Retry") : qsTr("Refresh")
@@ -395,6 +1177,8 @@ Item {
                                 target = control === "up" ? downButton : upButton
                             if (!target.enabled)
                                 target = pinCheck
+                            if (!target.enabled)
+                                target = visibilityCheck
                             target.forceActiveFocus()
                             return target
                         }
@@ -410,13 +1194,14 @@ Item {
                         CheckBox {
                             id: pinCheck
                             objectName: "homeSectionPin_" + modelData.id
-                            text: qsTr("Pin")
-                            Accessible.name: qsTr("Pin %1").arg(root.sectionTitle(modelData.id))
-                            checked: modelData.pinned
+                            text: modelData.id === "continue" ? qsTr("Pinned at top") : qsTr("Pin")
+                            Accessible.name: modelData.id === "continue" ? qsTr("Pinned at top") : qsTr("Pin %1").arg(root.sectionTitle(modelData.id))
+                            checked: modelData.id === "continue" ? true : modelData.pinned
+                            enabled: modelData.id !== "continue"
                             onClicked: { if (activeFocus) root.restoreCustomizationFocus(modelData.id, "pinned"); root.updateSection(index, "pinned", checked) }
                         }
-                        Button { id: upButton; objectName: "homeSectionUp_" + modelData.id; text: qsTr("Up"); enabled: index > 0 && root.displayedSections()[index - 1].pinned === modelData.pinned; Accessible.name: qsTr("Move %1 up").arg(root.sectionTitle(modelData.id)); onClicked: { if (activeFocus) root.restoreCustomizationFocus(modelData.id, "up"); root.moveSection(index, -1) } }
-                        Button { id: downButton; objectName: "homeSectionDown_" + modelData.id; text: qsTr("Down"); enabled: index + 1 < root.displayedSections().length && root.displayedSections()[index + 1].pinned === modelData.pinned; Accessible.name: qsTr("Move %1 down").arg(root.sectionTitle(modelData.id)); onClicked: { if (activeFocus) root.restoreCustomizationFocus(modelData.id, "down"); root.moveSection(index, 1) } }
+                        Button { id: upButton; objectName: "homeSectionUp_" + modelData.id; text: qsTr("Up"); enabled: modelData.id !== "continue" && index > 0 && root.displayedSections()[index - 1].id !== "continue" && root.displayedSections()[index - 1].pinned === modelData.pinned; Accessible.name: qsTr("Move %1 up").arg(root.sectionTitle(modelData.id)); onClicked: { if (activeFocus) root.restoreCustomizationFocus(modelData.id, "up"); root.moveSection(index, -1) } }
+                        Button { id: downButton; objectName: "homeSectionDown_" + modelData.id; text: qsTr("Down"); enabled: modelData.id !== "continue" && index + 1 < root.displayedSections().length && root.displayedSections()[index + 1].pinned === modelData.pinned; Accessible.name: qsTr("Move %1 down").arg(root.sectionTitle(modelData.id)); onClicked: { if (activeFocus) root.restoreCustomizationFocus(modelData.id, "down"); root.moveSection(index, 1) } }
                     }
                 }
                 RowLayout {
@@ -462,8 +1247,8 @@ Item {
             }
             Label {
                 objectName: "homeSnapshotStatus"
-                visible: backend.homeRecommendationsState === "error" || (!root.allSectionsHidden && backend.homeRecommendationsState !== "ready")
-                text: backend.homeRecommendationsState === "error" ? qsTr("Home recommendations could not be loaded. Select Retry to try again.") : backend.homeRecommendations._day !== undefined ? qsTr("Refreshing Home recommendations…") : qsTr("Loading Home recommendations…")
+                visible: backend.homeRecommendationsState === "error" || (!root.allSectionsHidden && backend.homeRecommendationsState !== "ready" && !root.hasSnapshot)
+                text: backend.homeRecommendationsState === "error" ? qsTr("Home recommendations could not be loaded. Select Retry to try again.") : qsTr("Loading Home recommendations…")
                 color: root.secondaryText
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
@@ -475,186 +1260,11 @@ Item {
                     readonly property string shelfId: modelData.id
                     readonly property bool albumShelf: modelData.id === "unplayedAlbums" || modelData.id === "favoriteAlbums" || modelData.id === "suggestedAlbums"
                     readonly property var items: modelData.id === "mixes" ? (backend.homeMixes || []) : modelData.id === "genres" ? (backend.homeRecommendations.genres || []) : modelData.id === "recent" ? root.recent : modelData.id === "added" ? root.added : modelData.id === "onThisDay" ? root.onThisDay : modelData.id === "dailyMix" ? root.dailyMix : modelData.id === "favorites" ? root.favorites : modelData.id === "forgotten" ? root.forgotten : modelData.id === "rotation" ? root.rotationTracks : modelData.id === "discover" ? root.discovery : modelData.id === "unplayedAlbums" ? root.unplayedAlbums : modelData.id === "favoriteAlbums" ? root.favoriteAlbums : modelData.id === "suggestedAlbums" ? root.suggestedAlbums : []
-                    visible: modelData.visible
+                    visible: modelData.visible && modelData.id !== "continue"
                     Layout.fillWidth: true
                     spacing: 10
-                    Rectangle {
-                        id: heroCard
-                        visible: modelData.id === "continue" && root.continueAvailable
-                        readonly property color heroAccent: backend.currentArtworkAccent !== "" ? backend.currentArtworkAccent : root.appAccent
-                        Layout.fillWidth: true
-                        implicitHeight: heroRow.implicitHeight + (root.compact ? 22 : 32)
-                        radius: 14
-                        color: root.panelColor
-                        border.width: 1
-                        border.color: Qt.alpha(heroAccent, 0.28)
-                        clip: true
-
-                        Rectangle {
-                            anchors.fill: parent
-                            gradient: Gradient {
-                                orientation: Gradient.Horizontal
-                                GradientStop { position: 0.0; color: Qt.alpha(heroCard.heroAccent, 0.16) }
-                                GradientStop { position: 0.55; color: Qt.alpha(heroCard.heroAccent, 0.04) }
-                                GradientStop { position: 1.0; color: "transparent" }
-                            }
-                        }
-
-                        RowLayout {
-                            id: heroRow
-                            anchors.fill: parent
-                            anchors.margins: root.compact ? 11 : 16
-                            spacing: 18
-
-                            CoverArt {
-                                Layout.preferredWidth: root.compact ? 68 : 96
-                                Layout.preferredHeight: Layout.preferredWidth
-                                artworkUrl: backend.currentArtworkUrl
-                                accentColor: backend.currentArtworkAccent
-                                fallbackAccent: root.appAccent
-                                cornerRadius: 10
-                                glyphSize: 32
-                                decodeSize: 200
-                                HoverHandler { cursorShape: Qt.PointingHandCursor }
-                                TapHandler { onTapped: root.nowPlayingRequested() }
-                            }
-
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 5
-
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 8
-                                    Label {
-                                        text: backend.playing ? qsTr("NOW PLAYING") : qsTr("CONTINUE LISTENING")
-                                        color: root.appAccent
-                                        font.pixelSize: 10
-                                        font.bold: true
-                                        font.letterSpacing: 1
-                                    }
-                                    Rectangle {
-                                        visible: backend.currentAudioBadge !== ""
-                                        radius: 8
-                                        color: Qt.alpha(root.appForeground, 0.08)
-                                        implicitWidth: heroCodecLbl.implicitWidth + 12
-                                        implicitHeight: 18
-                                        Label {
-                                            id: heroCodecLbl
-                                            anchors.centerIn: parent
-                                            text: backend.currentAudioBadge
-                                            font.pixelSize: 9
-                                            font.bold: true
-                                            color: root.panelSecondaryText
-                                        }
-                                    }
-                                    Item { Layout.fillWidth: true }
-                                }
-
-                                Label {
-                                    text: backend.currentTitle
-                                    color: root.appForeground
-                                    font.pixelSize: root.compact ? 16 : 20
-                                    font.bold: true
-                                    elide: Text.ElideRight
-                                    horizontalAlignment: Text.AlignLeft
-                                    Layout.fillWidth: true
-                                }
-
-                                Label {
-                                    text: backend.currentAlbum !== ""
-                                          ? (backend.currentArtist + " · " + backend.currentAlbum)
-                                          : backend.currentArtist
-                                    color: root.panelSecondaryText
-                                    font.pixelSize: 13
-                                    elide: Text.ElideRight
-                                    horizontalAlignment: Text.AlignLeft
-                                    Layout.fillWidth: true
-                                }
-
-                                Flow {
-                                    Layout.fillWidth: true
-                                    Layout.topMargin: 4
-                                    spacing: 8
-
-                                    SleekButton {
-                                        objectName: "homeResumeButton"
-                                        text: backend.playing ? qsTr("Pause") : qsTr("Resume")
-                                        iconName: backend.playing ? "pause" : "play"
-                                        variant: "primary"
-                                        focusPolicy: Qt.TabFocus
-                                        activeFocusOnTab: true
-                                        accentColor: root.appAccent
-                                        accentForeground: root.appAccentForeground
-                                        foregroundColor: root.appForeground
-                                        mutedColor: root.mutedColor
-                                        reducedMotion: root.reducedMotion
-                                        onClicked: backend.playing ? backend.pausePlayback() : backend.resumePlayback()
-                                    }
-
-                                    SleekButton {
-                                        objectName: "homeHeroOpenPlayer"
-                                        text: qsTr("Open player")
-                                        iconName: "queue"
-                                        variant: "subtle"
-                                        focusPolicy: Qt.TabFocus
-                                        activeFocusOnTab: true
-                                        accentColor: root.appAccent
-                                        accentForeground: root.appAccentForeground
-                                        foregroundColor: root.appForeground
-                                        mutedColor: root.mutedColor
-                                        reducedMotion: root.reducedMotion
-                                        onClicked: root.nowPlayingRequested()
-                                    }
-
-                                    SleekButton {
-                                        text: qsTr("Lyrics")
-                                        iconName: "lyrics"
-                                        variant: "subtle"
-                                        focusPolicy: Qt.TabFocus
-                                        activeFocusOnTab: true
-                                        accentColor: root.appAccent
-                                        accentForeground: root.appAccentForeground
-                                        foregroundColor: root.appForeground
-                                        mutedColor: root.mutedColor
-                                        reducedMotion: root.reducedMotion
-                                        onClicked: root.lyricsRequested()
-                                    }
-
-                                    SleekButton {
-                                        visible: backend.currentAlbum !== ""
-                                        text: qsTr("Go to album")
-                                        variant: "subtle"
-                                        focusPolicy: Qt.TabFocus
-                                        activeFocusOnTab: true
-                                        accentColor: root.appAccent
-                                        accentForeground: root.appAccentForeground
-                                        foregroundColor: root.appForeground
-                                        mutedColor: root.mutedColor
-                                        reducedMotion: root.reducedMotion
-                                        onClicked: root.albumRequested(backend.currentAlbum, backend.currentArtist)
-                                    }
-
-                                    SleekIconButton {
-                                        width: 32
-                                        height: 32
-                                        enabled: backend.currentTrackInLibrary
-                                        focusPolicy: Qt.TabFocus
-                                        iconName: backend.currentTrackFavorite ? "heart-filled" : "heart"
-                                        active: backend.currentTrackFavorite
-                                        tooltipText: active ? qsTr("Remove from favorites") : qsTr("Add to favorites")
-                                        accentColor: root.appAccent
-                                        foregroundColor: root.appForeground
-                                        mutedColor: root.mutedColor
-                                        reducedMotion: root.reducedMotion
-                                        onClicked: backend.toggleFavorite(backend.currentTrackId)
-                                    }
-                                }
-                            }
-                        }
-                    }
                     GridLayout {
-                        visible: modelData.id !== "continue" || !root.continueAvailable
+                        visible: modelData.id !== "continue"
                         Layout.fillWidth: true
                         columns: width < 450 ? 1 : 2
                         Label { text: root.sectionTitle(modelData.id); color: root.appForeground; font.pixelSize: 19; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true }
@@ -676,8 +1286,8 @@ Item {
                     }
                     Label {
                         objectName: "homeEmpty_" + modelData.id
-                        visible: modelData.id !== "milestones" && (modelData.id === "continue" ? !root.continueAvailable : root.showSnapshot && items.length === 0)
-                        text: modelData.id === "continue" ? (backend.hasCurrentTrack ? qsTr("Matching items are already shown in other Home sections.") : qsTr("Nothing to resume yet.")) : root.emptyMessage(modelData.id)
+                        visible: modelData.id !== "milestones" && modelData.id !== "continue" && root.showSnapshot && items.length === 0
+                        text: root.emptyMessage(modelData.id)
                         color: root.secondaryText
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
@@ -771,55 +1381,68 @@ Item {
                                             }
                                             Label {
                                                 text: mixCard.modelData.subtitle
-                                                color: mixCardHover.hovered && mixCard.isEligible ? root.surfaceSecondaryText : root.panelSecondaryText
+                                                color: Qt.alpha(root.appForeground, 0.74)
                                                 font.pixelSize: 12
-                                                wrapMode: Text.WordWrap
-                                                maximumLineCount: 2
+                                                maximumLineCount: 1
                                                 elide: Text.ElideRight
                                                 Layout.fillWidth: true
                                             }
                                             Label {
+                                                id: mixReasonLbl
                                                 objectName: mixCard.isEligible ? ("homeMixReason_" + mixCard.modelData.id) : ("homeMixLocked_" + mixCard.modelData.id)
                                                 text: mixCard.isEligible ? mixCard.modelData.reason : mixCard.modelData.unlockHint
-                                                color: mixCardHover.hovered && mixCard.isEligible ? root.surfaceSecondaryText : root.panelSecondaryText
+                                                color: mixCard.isEligible
+                                                       ? Qt.alpha(root.appAccent, 0.90)
+                                                       : root.panelSecondaryText
                                                 font.pixelSize: 11
-                                                wrapMode: Text.WordWrap
-                                                maximumLineCount: 2
+                                                font.weight: mixCard.isEligible ? Font.Medium : Font.Normal
+                                                maximumLineCount: 1
                                                 elide: Text.ElideRight
                                                 Layout.fillWidth: true
+                                                Layout.topMargin: 2
+                                                ToolTip.visible: mixReasonHover.hovered && truncated
+                                                ToolTip.delay: 350
+                                                ToolTip.text: text
+                                                HoverHandler { id: mixReasonHover }
                                             }
-                                        }
-                                    }
-                                    Rectangle {
-                                        visible: mixCard.isActiveMix && backend.activeMixAdaptation !== ""
-                                        objectName: "homeMixAdaptation_" + mixCard.modelData.id
-                                        Layout.fillWidth: true
-                                        radius: 6
-                                        color: Qt.alpha(root.appAccent, 0.14)
-                                        border.width: 1
-                                        border.color: Qt.alpha(root.appAccent, 0.35)
-                                        implicitHeight: adaptLabel.implicitHeight + 8
-                                        Label {
-                                            id: adaptLabel
-                                            anchors.fill: parent
-                                            anchors.margins: 4
-                                            leftPadding: 4
-                                            rightPadding: 4
-                                            text: backend.activeMixAdaptation
-                                            color: root.appForeground
-                                            font.pixelSize: 11
-                                            wrapMode: Text.WordWrap
                                         }
                                     }
                                     RowLayout {
                                         visible: mixCard.isEligible
                                         Layout.fillWidth: true
                                         spacing: 8
-                                        Label {
-                                            text: qsTr("%1 tracks").arg(mixCard.modelData.trackCount || 0)
-                                            color: mixCardHover.hovered ? root.surfaceSecondaryText : root.panelSecondaryText
-                                            font.pixelSize: 11
+                                        RowLayout {
                                             Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            spacing: 6
+                                            Rectangle {
+                                                visible: mixCard.isActiveMix && backend.activeMixAdaptation !== ""
+                                                Layout.preferredWidth: 6
+                                                Layout.preferredHeight: 6
+                                                radius: 3
+                                                color: root.appAccent
+                                            }
+                                            Label {
+                                                id: mixFooterStatus
+                                                objectName: "homeMixAdaptation_" + mixCard.modelData.id
+                                                readonly property bool hasAdaptation: mixCard.isActiveMix && backend.activeMixAdaptation !== ""
+                                                text: hasAdaptation
+                                                      ? backend.activeMixAdaptation
+                                                      : (mixCard.modelData.id === "supermix"
+                                                         ? qsTr("Endless mix")
+                                                         : qsTr("%1 tracks").arg(mixCard.modelData.trackCount || 0))
+                                                color: hasAdaptation
+                                                       ? root.appAccent
+                                                       : (mixCardHover.hovered ? root.surfaceSecondaryText : root.panelSecondaryText)
+                                                font.pixelSize: 11
+                                                elide: Text.ElideRight
+                                                Layout.fillWidth: true
+                                                Layout.minimumWidth: 0
+                                                ToolTip.visible: adaptFooterHover.hovered && hasAdaptation
+                                                ToolTip.delay: 350
+                                                ToolTip.text: backend.activeMixAdaptation
+                                                HoverHandler { id: adaptFooterHover }
+                                            }
                                         }
                                         SleekButton {
                                             objectName: "homeMixPreview_" + mixCard.modelData.id

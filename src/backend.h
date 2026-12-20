@@ -506,7 +506,9 @@ private:
     void flushListeningTime();
     void finishListening(bool naturalEnd, bool allowMixAdaptation = false);
     void recordMixSessionSkip(const Track &track);
+    void recordMixSessionCompletion(const Track &track);
     void adaptActiveMixTail();
+    void ensureMixQueueReplenished();
     void clearActiveMixSession();
     QVariantMap buildMixCard(const MixEngine::MixResult &mix, const QVector<Track> &tracks) const;
     QString mixTitle(MixEngine::MixKind kind) const;
@@ -606,6 +608,7 @@ private:
         QString mixId;
         MixEngine::MixKind kind = MixEngine::MixKind::Supermix;
         quint64 seed = 0;
+        quint64 refillRound = 0;
         MixEngine::SessionFeedback feedback;
         QString adaptationNotice;
         void clear() {
@@ -613,6 +616,7 @@ private:
             adaptationPending = false;
             mixId.clear();
             seed = 0;
+            refillRound = 0;
             feedback = {};
             adaptationNotice.clear();
         }
