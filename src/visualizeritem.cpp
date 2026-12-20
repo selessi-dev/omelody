@@ -365,23 +365,25 @@ void VisualizerItem::tick() {
         m_bloomAngle += dt * (0.18 + midLevel() * 0.55);
 
     std::array<qreal, 10> tenBands{};
-    computeTenBands(tenBands);
+    if (m_mode >= 7 && m_mode <= 10) {
+        computeTenBands(tenBands);
 
-    // 1. Update TubeAmp & LED Burst 10-band phosphor smoothing + peak hold.
-    for (int i = 0; i < 10; ++i) {
-        const qreal raw = tenBands[static_cast<size_t>(i)];
-        qreal &sm = m_tenSmoothed[static_cast<size_t>(i)];
-        sm += (raw - sm) * (raw > sm ? 0.48 : 0.14);
+        // 1. Update TubeAmp & LED Burst 10-band phosphor smoothing + peak hold.
+        for (int i = 0; i < 10; ++i) {
+            const qreal raw = tenBands[static_cast<size_t>(i)];
+            qreal &sm = m_tenSmoothed[static_cast<size_t>(i)];
+            sm += (raw - sm) * (raw > sm ? 0.48 : 0.14);
 
-        qreal &pk = m_tenPeaks[static_cast<size_t>(i)];
-        int &age = m_tenPeakAge[static_cast<size_t>(i)];
-        if (sm >= pk) {
-            pk = sm;
-            age = 0;
-        } else {
-            ++age;
-            if (age > 14)
-                pk = qMax(sm, pk - 0.014);
+            qreal &pk = m_tenPeaks[static_cast<size_t>(i)];
+            int &age = m_tenPeakAge[static_cast<size_t>(i)];
+            if (sm >= pk) {
+                pk = sm;
+                age = 0;
+            } else {
+                ++age;
+                if (age > 14)
+                    pk = qMax(sm, pk - 0.014);
+            }
         }
     }
 

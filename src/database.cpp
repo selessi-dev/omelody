@@ -284,6 +284,11 @@ bool Database::openReadOnly(const QString &path, QString *error) {
     }
     m_path = path;
     sqlite3_busy_timeout(m_db, 250);
+    // Match read-write connection performance pragmas so background Home,
+    // duplicate-review, and album-grouping workers avoid spilling temp B-trees.
+    exec("PRAGMA temp_store = MEMORY;"
+         "PRAGMA cache_size = -16000;"
+         "PRAGMA mmap_size = 67108864;");
     return true;
 }
 
@@ -1213,8 +1218,7 @@ QVector<Track> Database::allTracks(const QString &sortBy, bool ascending) const 
     if (!m_db)
         return out;
     {
-        Stmt c(m_db, "SELECT COUNT(*) FROM tracks WHERE NOT EXISTS "
-                     "(SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path)");
+        Stmt c(m_db, "SELECT COUNT(*) FROM tracks");
         if (c.valid() && c.step() == SQLITE_ROW)
             out.reserve(c.colInt(0));
     }

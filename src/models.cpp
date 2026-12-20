@@ -88,33 +88,28 @@ QHash<int, QByteArray> TrackListModel::roleNames() const {
 void TrackListModel::setTracks(QVector<Track> tracks) {
     beginResetModel();
     m_tracks = std::move(tracks);
+    m_rowById.clear();
+    m_rowById.reserve(m_tracks.size());
+    for (int i = 0; i < m_tracks.size(); ++i)
+        m_rowById.insert(m_tracks.at(i).id, i);
     endResetModel();
     emit countChanged();
 }
 
 int TrackListModel::indexOfTrackId(qint64 id) const {
-    for (int i = 0; i < m_tracks.size(); ++i) {
-        if (m_tracks.at(i).id == id)
-            return i;
-    }
-    return -1;
+    return m_rowById.value(id, -1);
 }
 
 QVariantList TrackListModel::filterTrackIds(const QVariantList &ids) const {
     if (ids.isEmpty())
         return {};
 
-    QSet<qint64> visibleIds;
-    visibleIds.reserve(m_tracks.size());
-    for (const Track &track : m_tracks)
-        visibleIds.insert(track.id);
-
     QVariantList filtered;
     filtered.reserve(ids.size());
     for (const QVariant &id : ids) {
         bool ok = false;
         const qint64 trackId = id.toLongLong(&ok);
-        if (ok && visibleIds.contains(trackId))
+        if (ok && m_rowById.contains(trackId))
             filtered.append(id);
     }
     return filtered;
@@ -131,10 +126,9 @@ void TrackListModel::updateFavorite(qint64 trackId, bool favorite) {
         m_favorites.insert(trackId);
     else
         m_favorites.remove(trackId);
-    for (int row = 0; row < m_tracks.size(); ++row) {
-        if (m_tracks[row].id == trackId)
-            emit dataChanged(index(row), index(row), {FavoriteRole});
-    }
+    const int row = m_rowById.value(trackId, -1);
+    if (row >= 0)
+        emit dataChanged(index(row), index(row), {FavoriteRole});
 }
 
 void TrackListModel::setHiddenIds(const QSet<qint64> &ids, bool emitSignal) {
@@ -148,10 +142,9 @@ void TrackListModel::updateHidden(qint64 trackId, bool hidden) {
         m_hidden.insert(trackId);
     else
         m_hidden.remove(trackId);
-    for (int row = 0; row < m_tracks.size(); ++row) {
-        if (m_tracks[row].id == trackId)
-            emit dataChanged(index(row), index(row), {HiddenRole});
-    }
+    const int row = m_rowById.value(trackId, -1);
+    if (row >= 0)
+        emit dataChanged(index(row), index(row), {HiddenRole});
 }
 
 qint64 TrackListModel::trackIdAt(int row) const {

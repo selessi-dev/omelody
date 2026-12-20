@@ -47,8 +47,15 @@ Item {
     signal trackDragMove(real sceneX, real sceneY)
     signal trackDragEnd()
 
+    readonly property var selectedIdMap: {
+        const map = ({})
+        for (let i = 0; i < selectedIds.length; ++i)
+            map[selectedIds[i]] = true
+        return map
+    }
+
     function isSelected(trackId) {
-        return selectedIds.indexOf(trackId) >= 0
+        return !!selectedIdMap[trackId]
     }
 
     function clearSelection() {
@@ -79,10 +86,15 @@ Item {
             const lo = Math.min(anchorIndex, rowIndex)
             const hi = Math.max(anchorIndex, rowIndex)
             const next = hasCtrl ? selectedIds.slice() : []
+            const seen = ({})
+            for (let i = 0; i < next.length; ++i)
+                seen[next[i]] = true
             for (let i = lo; i <= hi; ++i) {
                 const id = model.trackIdAt(i)
-                if (id > 0 && next.indexOf(id) < 0)
+                if (id > 0 && !seen[id]) {
+                    seen[id] = true
                     next.push(id)
+                }
             }
             selectedIds = next
         } else if (hasCtrl) {
@@ -237,6 +249,7 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
+            cacheBuffer: 640
             interactive: false
             model: root.model
             bottomMargin: root.selectedIds.length > 1 ? 64 : 8
@@ -284,7 +297,7 @@ Item {
                 required property bool hidden
 
                 readonly property bool isCurrent: trackId === root.currentTrackId
-                readonly property bool selected: root.selectedIds.indexOf(trackId) >= 0
+                readonly property bool selected: !!root.selectedIdMap[trackId]
 
                 width: ListView.view.width - (trackScrollBar.visible ? trackScrollBar.width : 0)
                 height: 56

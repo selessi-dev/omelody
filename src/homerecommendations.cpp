@@ -42,6 +42,26 @@ QVector<qint64> onThisDayIds(sqlite3 *db, int limit, qint64 now, QString *error,
         if (error) *error = QStringLiteral("Invalid local date");
         return result;
     }
+    bool hasHistory = false;
+    qint64 oldestPlayedAt = 0;
+    {
+        sqlite3_stmt *minStmt = nullptr;
+        int minRc = sqlite3_prepare_v2(db, "SELECT MIN(played_at) FROM play_history", -1, &minStmt, nullptr);
+        if (minRc == SQLITE_OK) {
+            minRc = sqlite3_step(minStmt);
+            if (minRc == SQLITE_ROW && sqlite3_column_type(minStmt, 0) != SQLITE_NULL) {
+                hasHistory = true;
+                oldestPlayedAt = sqlite3_column_int64(minStmt, 0);
+            }
+            sqlite3_finalize(minStmt);
+        } else {
+            if (error) *error = QString::fromUtf8(sqlite3_errmsg(db));
+            return result;
+        }
+    }
+    if (!hasHistory)
+        return result;
+
     sqlite3_stmt *stmt = nullptr;
     int rc = sqlite3_prepare_v2(db,
         "SELECT t.id, MAX(h.played_at) AS latest FROM play_history h "
@@ -60,6 +80,8 @@ QVector<qint64> onThisDayIds(sqlite3 *db, int limit, qint64 now, QString *error,
         // 2011); endOfDay finds the last instant of this date instead.
         const QDateTime end = date.endOfDay(zone);
         if (!start.isValid() || !end.isValid()) continue;
+        if (end.toSecsSinceEpoch() < oldestPlayedAt)
+            break;
         rc = sqlite3_bind_int64(stmt, 1, start.toSecsSinceEpoch());
         if (rc == SQLITE_OK) rc = sqlite3_bind_int64(stmt, 2, end.toSecsSinceEpoch() + 1);
         if (rc == SQLITE_OK) rc = sqlite3_bind_int(stmt, 3, limit);
@@ -270,10 +292,13 @@ QVector<qint64> trackIds(sqlite3 *db, Shelf shelf, int limit, qint64 nowSeconds,
               "ORDER BY t.last_played_at ASC, t.id ASC LIMIT ?1";
         break;
     case Shelf::HeavyRotation:
-        sql = "SELECT t.id FROM play_history h JOIN tracks t ON t.id=h.track_id "
+        sql = "SELECT t.id FROM ("
+              "  SELECT track_id, COUNT(*) AS cnt, MAX(played_at) AS latest "
+              "  FROM play_history WHERE played_at >= ?2 AND played_at <= ?3 "
+              "  GROUP BY track_id"
+              ") h JOIN tracks t ON t.id = h.track_id "
               "WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = t.path) "
-              "AND h.played_at >= ?2 AND h.played_at <= ?3 "
-              "GROUP BY t.id ORDER BY COUNT(*) DESC, MAX(h.played_at) DESC, t.id ASC LIMIT ?1";
+              "ORDER BY h.cnt DESC, h.latest DESC, t.id ASC LIMIT ?1";
         break;
     case Shelf::Underplayed:
     case Shelf::DailyMix:

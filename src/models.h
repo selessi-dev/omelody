@@ -241,6 +241,7 @@ signals:
 
 private:
     QVector<Track> m_tracks;
+    QHash<qint64, int> m_rowById;
     QSet<qint64> m_favorites;
     QSet<qint64> m_hidden;
 };

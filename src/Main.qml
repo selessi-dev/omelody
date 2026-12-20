@@ -1747,6 +1747,7 @@ ApplicationWindow {
                                             anchors.margins: win.compactLayout ? 14 : 20
                                             anchors.topMargin: 52
                                             clip: true
+                                            cacheBuffer: 640
                                             boundsBehavior: Flickable.StopAtBounds
                                             cellWidth: Math.floor(width / columns)
                                             cellHeight: Math.round(cellWidth * 1.24)
@@ -2061,6 +2062,7 @@ ApplicationWindow {
                                             anchors.fill: parent
                                             anchors.margins: win.compactLayout ? 14 : 20
                                             clip: true
+                                            cacheBuffer: 640
                                             boundsBehavior: Flickable.StopAtBounds
                                             cellWidth: Math.floor(width / columns)
                                             cellHeight: 160
@@ -3360,7 +3362,7 @@ ApplicationWindow {
                                             trackTitle: backend.hasCurrentTrack ? backend.currentTitle : ""
                                             trackArtist: backend.hasCurrentTrack ? backend.currentArtist : ""
                                             hideCenterBanner: false
-                                            active: (win.visualizerOpen || win.fullscreenVisualizer) && win.visible && !win.miniPlayer
+                                            active: (win.visualizerOpen || win.fullscreenVisualizer) && win.visible && !win.miniPlayer && backend.playing
                                             visible: backend.visualizerMode !== 4 && backend.visualizerMode !== 5
                                         }
 
