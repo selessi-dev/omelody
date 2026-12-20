@@ -99,6 +99,10 @@ ParsedArgs parse(const QStringList &arguments) {
         out.command = Command::Prev;
         return out;
     }
+    if (first == QStringLiteral("favorite") || first == QStringLiteral("fav")) {
+        out.command = Command::Favorite;
+        return out;
+    }
     if (first == QStringLiteral("status")) {
         out.command = Command::Status;
         for (int i = 1; i < args.size(); ++i) {
@@ -220,6 +224,19 @@ int runHeadless(const ParsedArgs &parsed, const QString &appVersion) {
     if (!running) {
         std::fputs("Omelody is not running.\n", stderr);
         return 1;
+    }
+
+    if (parsed.command == Command::Favorite) {
+        QDBusMessage call = QDBusMessage::createMethodCall(QString::fromLatin1(kDbusService),
+                                                           QString::fromLatin1(kDbusPath),
+                                                           QString::fromLatin1(kControlIface),
+                                                           QStringLiteral("ToggleFavorite"));
+        QDBusReply<bool> reply = bus.call(call, QDBus::Block, 1500);
+        if (!reply.isValid()) {
+            std::fprintf(stderr, "D-Bus error: %s\n", reply.error().message().toUtf8().constData());
+            return 1;
+        }
+        return 0;
     }
 
     QString method;

@@ -246,3 +246,14 @@ bool OmelodyControlAdaptor::OpenPath(const QString &path) {
 QVariantMap OmelodyControlAdaptor::Status() {
     return m_backend->controlStatus();
 }
+
+bool OmelodyControlAdaptor::ToggleFavorite() {
+    if (!m_backend->currentTrackInLibrary())
+        return false;
+    m_backend->toggleFavorite(m_backend->currentTrackId());
+    return m_backend->currentTrackFavorite();
+}
+
+bool OmelodyControlAdaptor::CurrentFavorite() {
+    return m_backend->currentTrackFavorite();
+}

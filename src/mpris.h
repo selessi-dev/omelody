@@ -126,6 +126,8 @@ public slots:
     void Raise();
     bool OpenPath(const QString &path);
     QVariantMap Status();
+    bool ToggleFavorite();
+    bool CurrentFavorite();
 
 private:
     Backend *m_backend = nullptr;

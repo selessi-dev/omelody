@@ -15,6 +15,7 @@ enum class Command {
     Stop,
     Next,
     Prev,
+    Favorite,
     Status,
     Open,
     Invalid,

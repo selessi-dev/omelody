@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "id": "dante.omelody",
+  "id": "selessi.omelody",
   "name": "Omelody",
-  "version": "1.0.0",
-  "author": "dante",
+  "version": "1.1.0",
+  "author": "selessi",
   "license": "MIT",
-  "description": "Now playing indicator and quick playback controls that appear automatically when Omelody is running.",
+  "description": "Now playing indicator and quick playback controls (favorite, shuffle, repeat, transport) that appear automatically when Omelody is running.",
   "kinds": [
     "bar-widget"
   ],
@@ -14,7 +14,7 @@
   },
   "barWidget": {
     "displayName": "Omelody",
-    "description": "Appears automatically when Omelody is running with now-playing info and quick transport controls.",
+    "description": "Appears automatically when Omelody is running with now-playing info and quick favorite, shuffle, repeat, and transport controls.",
     "category": "Media",
     "allowMultiple": false,
     "defaultSection": "centerBegin",

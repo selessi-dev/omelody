@@ -7,6 +7,12 @@
   "action.play": "Afspil",
   "action.pause": "Pause",
   "action.next": "Næste nummer",
+  "action.favorite": "Favorit",
+  "action.unfavorite": "Fjern favorit",
+  "action.shuffle": "Bland",
+  "action.repeat": "Gentag",
+  "action.repeatAll": "Gentag alle",
+  "action.repeatOne": "Gentag ét nummer",
   "action.open": "Åbn Omelody",
   "tooltip.controls": "Venstreklik: afspiller · Højreklik: afspil/pause · Midterklik: næste"
 }

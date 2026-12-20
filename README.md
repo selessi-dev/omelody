@@ -25,7 +25,7 @@ Omelody is a native, offline-first music player for Linux / Omarchy built with C
 - **Optional YouTube Import:** Install `yt-dlp` and `ffmpeg`, then choose **Import** in the library toolbar. Audio is downloaded as MP3 into the chosen folder and indexed locally, with optional playlist creation, per-item playlist progress, and an in-memory **Import report** when downloader errors occur. Canceling keeps and imports completed tracks. Download only content you have permission to use.
 - **Visualizer Studio (11 Modes) & Dedicated Karaoke Lyrics:** 60 FPS precomputed-FFT spectrum + zero-crossing oscilloscope powering Hybrid, Spectrum, Scope, Bloom, GPU GLSL Shaders (Nebula & Tunnel), Bricks, Nova, TubeAmp, Nightrider, and LED Burst — plus a dedicated full-stage synced Karaoke Lyrics screen (`L`) and compact Hyprland-friendly Mini-Player (`M`). When playback is paused, the player-bar spectrum settles to a static baseline and releases its audio analysis until playback resumes.
 - **Private Local Listening Stats ("Your Wrapped, Anytime"):** Press `S` anytime for 100% offline measured listening time, daily activity charts, listening streaks, and clickable Top Tracks, Artists, and Albums across This Week, This Month, and All Time.
-- **Single-Instance CLI & Native Omarchy Shell Bar Plugin:** Fast headless D-Bus CLI control plus a reactive Quickshell bar widget (`plugin/dante.omelody`) that appears automatically only when Omelody is running.
+- **Single-Instance CLI & Native Omarchy Shell Bar Plugin:** Fast headless D-Bus CLI control plus a reactive Quickshell bar widget (`plugin/selessi.omelody`) that appears automatically only when Omelody is running, with favorite, shuffle, repeat, and transport controls.
 
 ## Library, Home & Playback Behavior
 
@@ -81,7 +81,7 @@ report stays in memory only until the next import or application exit.
 omelody                     # Launch Omelody (or raise existing window)
 omelody open <file|folder>  # Play an audio file, import a playlist, or scan a folder
 omelody play | pause | toggle | stop
-omelody next | prev
+omelody next | prev | favorite
 omelody status [--json]     # Print current playback status or compact JSON
 ```
 
@@ -110,9 +110,9 @@ omelody status [--json]     # Print current playback status or compact JSON
 Install the bundled reactive MPRIS bar widget (remains hidden when Omelody is closed and appears automatically on launch):
 
 ```bash
-cp -r plugin/dante.omelody ~/.config/omarchy/plugins/
-omarchy plugin validate ~/.config/omarchy/plugins/dante.omelody
-omarchy bar put dante.omelody --section centerBegin
+cp -r plugin/selessi.omelody ~/.config/omarchy/plugins/
+omarchy plugin validate ~/.config/omarchy/plugins/selessi.omelody
+omarchy bar put selessi.omelody --section centerBegin
 omarchy-shell shell reloadPlugins
 ```
 

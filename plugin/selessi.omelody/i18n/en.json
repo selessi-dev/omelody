@@ -7,6 +7,12 @@
   "action.play": "Play",
   "action.pause": "Pause",
   "action.next": "Next track",
+  "action.favorite": "Favorite",
+  "action.unfavorite": "Remove favorite",
+  "action.shuffle": "Shuffle",
+  "action.repeat": "Repeat",
+  "action.repeatAll": "Repeat all",
+  "action.repeatOne": "Repeat one",
   "action.open": "Open Omelody",
   "tooltip.controls": "Left-click: player · Right-click: play/pause · Middle-click: next"
 }

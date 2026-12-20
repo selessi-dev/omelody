@@ -7,7 +7,7 @@ import qs.Ui
 
 BarWidget {
   id: root
-  moduleName: "dante.omelody"
+  moduleName: "selessi.omelody"
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -20,6 +20,9 @@ BarWidget {
   property string previewArtUrl: ""
   property real previewPosition: 42
   property real previewLength: 161
+  property bool previewFavorite: false
+  property bool previewShuffle: false
+  property string previewRepeatMode: "off" // "off" | "all" | "one"
   property bool popupOpen: false
   property real livePosition: 0
 
@@ -31,7 +34,7 @@ BarWidget {
       var entry = String(p.desktopEntry || "").toLowerCase()
       var ident = String(p.identity || "").toLowerCase()
       var dbus = String(p.dbusName || "").toLowerCase()
-      if (entry === "omelody" || ident === "omelody" || dbus.indexOf("org.mpris.mediaPlayer2.omelody".toLowerCase()) === 0) {
+      if (entry === "omelody" || ident === "omelody" || dbus.indexOf("org.mpris.mediaplayer2.omelody") === 0) {
         return p
       }
     }
@@ -49,6 +52,23 @@ BarWidget {
   readonly property real trackLength: omelodyPlayer ? Math.max(0, Number(omelodyPlayer.length) || 0) : Math.max(0, previewLength)
   readonly property real displayPosition: omelodyPlayer ? Math.max(0, Math.min(livePosition, trackLength || livePosition)) : Math.max(0, previewPosition)
   readonly property int maxLabelWidth: Math.max(80, Math.min(360, Number(root.settings && root.settings.maxLabelWidth) || 180))
+
+  readonly property var playerMeta: omelodyPlayer && omelodyPlayer.metadata ? omelodyPlayer.metadata : null
+  readonly property bool isFavorite: playerMeta && playerMeta["omelody:favorite"] !== undefined
+                                     ? Boolean(playerMeta["omelody:favorite"])
+                                     : previewFavorite
+  readonly property bool canFavorite: omelodyPlayer
+                                      ? (playerMeta && playerMeta["omelody:inLibrary"] !== undefined
+                                         ? Boolean(playerMeta["omelody:inLibrary"])
+                                         : trackTitle !== "")
+                                      : previewRunning
+  readonly property bool isShuffle: omelodyPlayer ? Boolean(omelodyPlayer.shuffle) : previewShuffle
+  readonly property string repeatMode: {
+    if (!omelodyPlayer) return previewRepeatMode
+    if (omelodyPlayer.loopState === MprisLoopState.Track) return "one"
+    if (omelodyPlayer.loopState === MprisLoopState.Playlist) return "all"
+    return "off"
+  }
 
   function close() { popupOpen = false }
 
@@ -95,6 +115,36 @@ BarWidget {
 
   function previousTrack() {
     if (omelodyPlayer && omelodyPlayer.canGoPrevious) omelodyPlayer.previous()
+  }
+
+  function toggleFavorite() {
+    if (!canFavorite) return
+    if (omelodyPlayer && root.bar) {
+      root.bar.run("omelody favorite")
+    } else {
+      previewFavorite = !previewFavorite
+    }
+  }
+
+  function toggleShuffle() {
+    if (omelodyPlayer && omelodyPlayer.canControl) {
+      omelodyPlayer.shuffle = !omelodyPlayer.shuffle
+    } else {
+      previewShuffle = !previewShuffle
+    }
+  }
+
+  function cycleRepeat() {
+    if (omelodyPlayer && omelodyPlayer.canControl) {
+      if (omelodyPlayer.loopState === MprisLoopState.None)
+        omelodyPlayer.loopState = MprisLoopState.Playlist
+      else if (omelodyPlayer.loopState === MprisLoopState.Playlist)
+        omelodyPlayer.loopState = MprisLoopState.Track
+      else
+        omelodyPlayer.loopState = MprisLoopState.None
+    } else {
+      previewRepeatMode = previewRepeatMode === "off" ? "all" : (previewRepeatMode === "all" ? "one" : "off")
+    }
   }
 
   function openOmelody() {
@@ -157,7 +207,7 @@ BarWidget {
     bar: root.bar
     owner: root
     open: root.popupOpen && root.isRunning
-    contentWidth: popup.fittedContentWidth(Style.space(320))
+    contentWidth: popup.fittedContentWidth(Style.space(340))
     contentHeight: popup.fittedContentHeight(contentColumn.implicitHeight)
 
     ColumnLayout {
@@ -165,7 +215,7 @@ BarWidget {
       width: parent.width
       spacing: Style.space(12)
 
-      // Track header with album art and metadata
+      // Track header with album art, metadata, and quick favorite toggle
       RowLayout {
         Layout.fillWidth: true
         spacing: Style.space(12)
@@ -249,6 +299,13 @@ BarWidget {
             elide: Text.ElideRight
           }
         }
+
+        Button {
+          enabled: root.canFavorite
+          iconText: root.isFavorite ? "󰋑" : "󰋕"
+          foreground: root.isFavorite ? Commons.Color.accent : Qt.alpha(Commons.Color.popups.text, 0.65)
+          onClicked: root.toggleFavorite()
+        }
       }
 
       // Progress bar & timestamps
@@ -294,10 +351,16 @@ BarWidget {
         }
       }
 
-      // Transport controls + Open Omelody button
+      // Transport + Shuffle / Repeat + Open Omelody
       RowLayout {
         Layout.fillWidth: true
-        spacing: Style.space(8)
+        spacing: Style.space(4)
+
+        Button {
+          iconText: root.isShuffle ? "󰒟" : "󰒞"
+          foreground: root.isShuffle ? Commons.Color.accent : Qt.alpha(Commons.Color.popups.text, 0.58)
+          onClicked: root.toggleShuffle()
+        }
 
         Button {
           iconText: Commons.I18n.rightToLeft ? "󰒭" : "󰒮"
@@ -316,6 +379,12 @@ BarWidget {
           iconText: Commons.I18n.rightToLeft ? "󰒮" : "󰒭"
           foreground: Commons.Color.popups.text
           onClicked: root.nextTrack()
+        }
+
+        Button {
+          iconText: root.repeatMode === "one" ? "󰑘" : (root.repeatMode === "all" ? "󰑖" : "󰑗")
+          foreground: root.repeatMode !== "off" ? Commons.Color.accent : Qt.alpha(Commons.Color.popups.text, 0.58)
+          onClicked: root.cycleRepeat()
         }
 
         Item { Layout.fillWidth: true }
