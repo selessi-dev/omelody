@@ -23,6 +23,10 @@ Item {
         switch (name) {
         case "music":
             return "M9 18V5l12-2v13 M6 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0 M18 16a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"
+        case "home":
+            return "M3 10.5L12 3l9 7.5 M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"
+        case "library-manage":
+            return "M4 6h16 M4 12h10 M4 18h7 M17 12l2 2l4-4 M15 18h6"
         case "disc":
             return "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0 -20 M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0 -6"
         case "artist":

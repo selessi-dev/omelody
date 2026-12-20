@@ -88,6 +88,7 @@ ApplicationWindow {
         return theme.colors.selection
     }
     readonly property color borderColor: Qt.alpha(selectionColor, 0.72)
+    readonly property color errorColor: win.appLight ? "#b91c1c" : "#f87171"
     readonly property color ambientTint: backend.currentArtworkAccent !== "" ? backend.currentArtworkAccent : win.appAccent
 
     Material.theme: win.appLight ? Material.Light : Material.Dark
@@ -103,8 +104,9 @@ ApplicationWindow {
     readonly property int rightPaneWidth: win.width < 940 ? 248 : (win.width < 1200 ? 276 : 300)
     readonly property int uiAnimMs: backend.reducedMotion ? 0 : 180
 
-    // 0: All songs, 1: Albums, 2: Artists, 3: Favorites, 4: Playlists, 5: Home
+    // 0: All songs, 1: Albums, 2: Artists, 3: Favorites, 4: Playlists, 5: Home, 6: Library management
     property int currentView: 5
+    property int libraryManagementTab: 0
     property bool queueOpen: false
     property bool lyricsOpen: false
     property bool nowPlayingOpen: false
@@ -313,6 +315,8 @@ ApplicationWindow {
             return 4 // Artists / artist detail
         if (currentView === 3)
             return 5 // Favorites
+        if (currentView === 6)
+            return 8 // Library management
         return 6     // Playlists
     }
 
@@ -337,6 +341,13 @@ ApplicationWindow {
             backend.closeAlbum()
         if (index !== 2)
             backend.closeArtist()
+    }
+
+    function openLibraryManagement(tabIndex) {
+        libraryManagementTab = tabIndex
+        selectView(6)
+        if (libraryManagementLoader.item)
+            libraryManagementLoader.item.selectTab(tabIndex)
     }
 
     function openPlaylistPicker(trackId) {
@@ -372,6 +383,7 @@ ApplicationWindow {
     Shortcut { sequence: "3"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(2) }
     Shortcut { sequence: "4"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(3) }
     Shortcut { sequence: "5"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(4) }
+    Shortcut { sequence: "6"; enabled: !win.typing && !win.settingsOpen; onActivated: win.selectView(6) }
     Shortcut { sequence: "V"; enabled: !win.typing && !win.miniPlayer && !win.settingsOpen; onActivated: win.toggleVisualizer() }
     Shortcut { sequence: "C"; enabled: !win.typing && !win.miniPlayer && win.visualizerOpen && !win.fullscreenVisualizer; onActivated: win.visualizerCustomizeOpen = !win.visualizerCustomizeOpen }
     Shortcut { sequence: "["; enabled: !win.typing && !win.miniPlayer && (win.visualizerOpen || win.fullscreenVisualizer); onActivated: backend.setVisualizerMode((backend.visualizerMode + 10) % 11) }
@@ -557,12 +569,13 @@ ApplicationWindow {
 
                         Repeater {
                             model: [
-                                { idx: 5, icon: "disc", label: qsTr("Home") },
+                                { idx: 5, icon: "home", label: qsTr("Home") },
                                 { idx: 0, icon: "music", label: qsTr("All songs") },
                                 { idx: 1, icon: "disc", label: qsTr("Albums") },
                                 { idx: 2, icon: "artist", label: qsTr("Artists") },
                                 { idx: 3, icon: "heart", label: qsTr("Favorites") },
-                                { idx: 4, icon: "playlist", label: qsTr("Playlists") }
+                                { idx: 4, icon: "playlist", label: qsTr("Playlists") },
+                                { idx: 6, icon: "library-manage", label: qsTr("Library management") }
                             ]
                             delegate: Rectangle {
                                 id: navItem
@@ -652,6 +665,21 @@ ApplicationWindow {
                                         font.bold: navItem.active
                                         color: navItem.active ? win.appForeground : Qt.alpha(win.appForeground, 0.82)
                                         elide: Text.ElideRight
+                                    }
+                                    Rectangle {
+                                        visible: !win.sidebarCollapsed && navItem.modelData.idx === 6 && backend.hiddenTrackCount > 0
+                                        Layout.preferredWidth: Math.max(20, hiddenBadgeLbl.implicitWidth + 10)
+                                        Layout.preferredHeight: 18
+                                        radius: 9
+                                        color: navItem.active ? win.appAccent : Qt.alpha(win.appAccent, 0.18)
+                                        Label {
+                                            id: hiddenBadgeLbl
+                                            anchors.centerIn: parent
+                                            text: backend.hiddenTrackCount > 99 ? "99+" : String(backend.hiddenTrackCount)
+                                            font.pixelSize: 10
+                                            font.bold: true
+                                            color: navItem.active ? win.appAccentForeground : win.appAccent
+                                        }
                                     }
                                 }
                             }
@@ -1004,6 +1032,8 @@ ApplicationWindow {
                                             return backend.selectedArtistName !== "" ? backend.selectedArtistName : qsTr("Artists")
                                         if (win.currentView === 3)
                                             return qsTr("Favorites")
+                                        if (win.currentView === 6)
+                                            return qsTr("Library management")
                                         return qsTr("Playlists")
                                     }
                                     font.pixelSize: 28
@@ -1582,53 +1612,6 @@ ApplicationWindow {
                                                 reducedMotion: backend.reducedMotion
                                                 onClicked: backend.closeSourceFolder()
                                             }
-                                        }
-
-                                        SleekButton {
-                                            objectName: "manageLibraryButton"
-                                            variant: "pill"
-                                            text: qsTr("Manage library")
-                                            implicitHeight: 28
-                                            fontSize: 11
-                                            horizontalPadding: 11
-                                            accentColor: win.appAccent
-                                            accentForeground: win.appAccentForeground
-                                            foregroundColor: win.appForeground
-                                            mutedColor: win.mutedColor
-                                            reducedMotion: backend.reducedMotion
-                                            onClicked: libraryManagementDialog.open()
-                                        }
-
-                                        SleekButton {
-                                            objectName: "reviewDuplicatesButton"
-                                            variant: "pill"
-                                            text: qsTr("Review duplicates")
-                                            implicitHeight: 28
-                                            fontSize: 11
-                                            horizontalPadding: 11
-                                            accentColor: win.appAccent
-                                            accentForeground: win.appAccentForeground
-                                            foregroundColor: win.appForeground
-                                            mutedColor: win.mutedColor
-                                            reducedMotion: backend.reducedMotion
-                                            onClicked: duplicateReviewDialog.openReview()
-                                        }
-
-                                        SleekButton {
-                                            objectName: "hiddenTracksButton"
-                                            variant: "pill"
-                                            text: backend.hiddenTrackCount > 0
-                                                  ? qsTr("Hidden tracks (%1)").arg(backend.hiddenTrackCount)
-                                                  : qsTr("Hidden tracks")
-                                            implicitHeight: 28
-                                            fontSize: 11
-                                            horizontalPadding: 11
-                                            accentColor: win.appAccent
-                                            accentForeground: win.appAccentForeground
-                                            foregroundColor: win.appForeground
-                                            mutedColor: win.mutedColor
-                                            reducedMotion: backend.reducedMotion
-                                            onClicked: hiddenTracksDialog.openPanel()
                                         }
 
                                         Label {
@@ -2649,6 +2632,36 @@ ApplicationWindow {
                                     onBrowseRequested: {
                                         backend.browseGenre("")
                                         win.selectView(0)
+                                    }
+                                }
+                            }
+                            Loader {
+                                id: libraryManagementLoader
+                                active: win.effectivePage === 8
+                                sourceComponent: LibraryManagementView {
+                                    appBackground: win.appBackground
+                                    panelColor: win.panelColor
+                                    surfaceColor: win.surfaceColor
+                                    borderColor: win.borderColor
+                                    appForeground: win.appForeground
+                                    appAccent: win.appAccent
+                                    appAccentForeground: win.appAccentForeground
+                                    mutedColor: win.mutedColor
+                                    errorColor: win.errorColor
+                                    appLight: win.appLight
+                                    reducedMotion: backend.reducedMotion
+                                    compactLayout: win.compactLayout
+                                    activeTab: win.libraryManagementTab
+                                    onActiveTabChanged: win.libraryManagementTab = activeTab
+                                    onReviewSuggestionRequested: function(idx) {
+                                        const details = backend.albumGroupingSuggestionPreview(idx)
+                                        if (details.error) {
+                                            splitReviewError = details.error
+                                            return
+                                        }
+                                        splitCompletionNotice = ""
+                                        splitReviewError = ""
+                                        Qt.callLater(() => groupingDialog.openForSuggestion(idx, details))
                                     }
                                 }
                             }
@@ -6444,7 +6457,7 @@ ApplicationWindow {
         onGroupingRequested: ids => groupingDialog.openForTracks(ids)
         onHideRequested: trackId => hideTrackDialog.openForTrack(trackId)
         onHideTracksRequested: ids => hideTrackDialog.openForTracks(ids)
-        onManageHiddenRequested: hiddenTracksDialog.openPanel()
+        onManageHiddenRequested: win.openLibraryManagement(2)
         onNewPlaylistRequested: ids => {
             win.pendingPlaylistTrackIds = ids
             newPlaylistDialog.open()

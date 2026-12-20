@@ -1616,15 +1616,17 @@ private slots:
         };
         QTRY_VERIFY(hasVisibleHiddenBadge());
 
-        // Switch to All songs, open Hidden tracks dialog, check available -> missing -> restore flow.
+        // Verify All songs toolbar no longer has Library Management pills, then open Library management sidebar tab -> Hidden tracks.
         QVERIFY(QMetaObject::invokeMethod(window, "selectView", Q_ARG(QVariant, QVariant(0))));
-        auto *hiddenBtn = item(window->contentItem(), "hiddenTracksButton");
-        QVERIFY(hiddenBtn && hiddenBtn->isVisible());
-        QVERIFY(hiddenBtn->property("text").toString().contains("1"));
-        QVERIFY(QMetaObject::invokeMethod(hiddenBtn, "click"));
-        auto *hiddenDialog = window->findChild<QObject *>("hiddenTracksDialog");
-        QVERIFY(hiddenDialog);
-        QTRY_VERIFY(hiddenDialog->property("opened").toBool());
+        QVERIFY(!item(window->contentItem(), "hiddenTracksButton"));
+        QVERIFY(!item(window->contentItem(), "manageLibraryButton"));
+        QVERIFY(!item(window->contentItem(), "reviewDuplicatesButton"));
+        QVERIFY(QMetaObject::invokeMethod(window, "openLibraryManagement", Q_ARG(QVariant, QVariant(2))));
+        QTRY_VERIFY(item(window->contentItem(), "libraryManagementView") != nullptr);
+        auto *hiddenTab = item(window->contentItem(), "libraryTabHiddenTracks");
+        QVERIFY(hiddenTab && hiddenTab->isVisible());
+        QVERIFY(hiddenTab->property("text").toString().contains("1"));
+        QTRY_VERIFY(item(window->contentItem(), "hiddenRowAvailability") != nullptr);
         auto *availLabel = item(window->contentItem(), "hiddenRowAvailability");
         auto *restoreBtn = item(window->contentItem(), "hiddenTrackRestoreButton");
         QVERIFY(availLabel && restoreBtn);
@@ -1652,8 +1654,6 @@ private slots:
         QTRY_COMPARE(backend.hiddenTrackCount(), 0);
         QCOMPARE(backend.totalTrackCount(), 2);
         QTRY_VERIFY(item(window->contentItem(), "hiddenTracksEmptyLabel")->isVisible());
-        QTest::keyClick(window, Qt::Key_Escape);
-        QTRY_VERIFY(!hiddenDialog->property("opened").toBool());
         QVERIFY(QMetaObject::invokeMethod(window, "selectView", Q_ARG(QVariant, QVariant(3))));
         QTRY_VERIFY(!hasVisibleHiddenBadge());
 
@@ -1711,22 +1711,16 @@ private slots:
         QVERIFY(window);
         QVERIFY(QTest::qWaitForWindowExposed(window));
 
-        // Open Manage library hub and launch Hidden tracks from it.
+        // Open Library management dedicated sidebar tab and switch to Hidden tracks section.
+        auto *navManage = item(window->contentItem(), "sidebarNav_6");
+        QVERIFY(navManage && navManage->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(window, "selectView", Q_ARG(QVariant, QVariant(6))));
+        QTRY_VERIFY(item(window->contentItem(), "libraryManagementView") != nullptr);
+        auto *hiddenTabBtn = item(window->contentItem(), "libraryTabHiddenTracks");
+        QVERIFY(hiddenTabBtn && hiddenTabBtn->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(hiddenTabBtn, "click"));
+        QTRY_VERIFY(item(window->contentItem(), "libraryHiddenTracksPane")->isVisible());
         QVERIFY(QMetaObject::invokeMethod(window, "selectView", Q_ARG(QVariant, QVariant(0))));
-        auto *manageBtn = item(window->contentItem(), "manageLibraryButton");
-        QVERIFY(manageBtn && manageBtn->isVisible());
-        QVERIFY(QMetaObject::invokeMethod(manageBtn, "click"));
-        auto *hub = window->findChild<QObject *>("libraryManagementDialog");
-        QVERIFY(hub);
-        QTRY_VERIFY(hub->property("opened").toBool());
-        auto *hubHiddenBtn = item(window->contentItem(), "hubHiddenTracksButton");
-        QVERIFY(hubHiddenBtn);
-        QVERIFY(QMetaObject::invokeMethod(hubHiddenBtn, "click"));
-        QTRY_VERIFY(!hub->property("opened").toBool());
-        auto *hiddenDialog = window->findChild<QObject *>("hiddenTracksDialog");
-        QVERIFY(hiddenDialog);
-        QTRY_VERIFY(hiddenDialog->property("opened").toBool());
-        QMetaObject::invokeMethod(hiddenDialog, "close");
 
         // Trigger bulk hide from TrackContextMenu and confirm hiding both tracks.
         auto *menu = window->findChild<QObject *>("trackContextMenu");
@@ -1905,7 +1899,7 @@ private slots:
                 QCoreApplication::processEvents();
                 const qreal expectedWidth = collapsed ? 64.0 : (w < 880 ? 184.0 : 206.0);
                 QTRY_COMPARE(sidebar->width(), expectedWidth);
-                for (int idx : {5, 0, 1, 2, 3, 4}) {
+                for (int idx : {5, 0, 1, 2, 3, 4, 6}) {
                     auto *nav = item(window->contentItem(), QString("sidebarNav_%1").arg(idx));
                     QVERIFY(nav);
                     const qreal rightEdge = nav->mapToItem(sidebar, QPointF(nav->width(), 0)).x();
@@ -2049,14 +2043,9 @@ private slots:
         QVERIFY(window);
         QVERIFY(QTest::qWaitForWindowExposed(window));
 
-        // Open Review duplicates from All songs toolbar.
-        QVERIFY(QMetaObject::invokeMethod(window, "selectView", Q_ARG(QVariant, QVariant(0))));
-        auto *reviewBtn = item(window->contentItem(), "reviewDuplicatesButton");
-        QVERIFY(reviewBtn && reviewBtn->isVisible());
-        QVERIFY(QMetaObject::invokeMethod(reviewBtn, "click"));
-        auto *dialog = window->findChild<QObject *>("duplicateReviewDialog");
-        QVERIFY(dialog);
-        QTRY_VERIFY(dialog->property("opened").toBool());
+        // Open Library management sidebar tab -> Duplicate review section.
+        QVERIFY(QMetaObject::invokeMethod(window, "openLibraryManagement", Q_ARG(QVariant, QVariant(1))));
+        QTRY_VERIFY(item(window->contentItem(), "libraryManagementView") != nullptr);
         QTRY_COMPARE(backend.duplicateReviewState(), QString("ready"));
 
         // Verify files via button and confirm verified byte-identical label.
