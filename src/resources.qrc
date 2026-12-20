@@ -12,7 +12,6 @@
         <file alias="LibraryManagementView.qml">LibraryManagementView.qml</file>
         <file alias="ImportProgressCard.qml">ImportProgressCard.qml</file>
         <file alias="LibraryScrollBar.qml">LibraryScrollBar.qml</file>
-        <file alias="LyricsPane.qml">LyricsPane.qml</file>
         <file alias="MiniPlayerView.qml">MiniPlayerView.qml</file>
         <file alias="NowPlayingPane.qml">NowPlayingPane.qml</file>
         <file alias="OnboardingSheet.qml">OnboardingSheet.qml</file>

@@ -228,7 +228,6 @@
   "Fetch missing artwork": "Hent manglende omslag",
   "Fetch missing lyrics": "Hent manglende sangtekster",
   "Fetch synced lyrics": "Hent synkroniseret sangtekst",
-  "Fetch timestamped live lyrics from LRCLIB, or place a matching .lrc file beside the track.": "Hent tidsstemplet sangtekst fra LRCLIB, eller placér en matchende .lrc-fil ved siden af lydfilen.",
   "Fetched %Ln album covers": {
     "one": "Hentede %Ln albumomslag",
     "other": "Hentede %Ln albumomslag"
@@ -242,7 +241,6 @@
   "Fetching %1 / %2…": "Henter %1 / %2…",
   "Fetching lyrics %1 / %2…": "Henter sangtekster %1 / %2…",
   "Fetching synced lyrics…": "Henter synkroniserede sangtekster…",
-  "Fetching…": "Henter…",
   "Few or no recorded plays": "Få eller ingen registrerede afspilninger",
   "File missing": "Fil mangler",
   "File missing or unreadable — not playable": "Fil mangler eller kan ikke læses — kan ikke afspilles",
@@ -433,7 +431,6 @@
   "No local mixes available yet.": "Ingen lokale mixes tilgængelige endnu.",
   "No lyrics found online for this track": "Ingen sangtekst fundet online for dette nummer",
   "No lyrics loaded for this track": "Ingen sangtekst indlæst for dette nummer",
-  "No lyrics loaded yet": "Ingen sangtekst indlæst endnu",
   "No matching album metadata was found": "Ingen matchende albummetadata blev fundet",
   "No matching covers were found": "Ingen matchende omslag fundet",
   "No matching lyrics were found online": "Ingen matchende sangtekster blev fundet online",
@@ -586,7 +583,6 @@
   "Search covers all genres and clears the genre filter.": "Søgning omfatter alle genrer og fjerner genrefilteret.",
   "Search library": "Søg i bibliotek",
   "Search songs, albums, artists": "Søg efter sange, albummer, kunstnere",
-  "Searching for lyrics…": "Søger efter sangtekst…",
   "Seek backward or forward 5 seconds": "Spol 5 sekunder tilbage eller frem",
   "Select between 1 and 500 tracks.": "Vælg mellem 1 og 500 numre.",
   "Selected audio files will be moved to your desktop Trash (reversible, never permanently deleted). If a file cannot be moved to Trash, that track stays in your library and is reported below.": "Valgte lydfiler flyttes til papirkurven (kan fortrydes, slettes aldrig permanent). Hvis en fil ikke kan flyttes til papirkurven, forbliver nummeret i biblioteket og vises nedenfor.",

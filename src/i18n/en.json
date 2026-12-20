@@ -228,7 +228,6 @@
   "Fetch missing artwork": "Fetch missing artwork",
   "Fetch missing lyrics": "Fetch missing lyrics",
   "Fetch synced lyrics": "Fetch synced lyrics",
-  "Fetch timestamped live lyrics from LRCLIB, or place a matching .lrc file beside the track.": "Fetch timestamped live lyrics from LRCLIB, or place a matching .lrc file beside the track.",
   "Fetched %Ln album covers": {
     "one": "Fetched %Ln album cover",
     "other": "Fetched %Ln album covers"
@@ -242,7 +241,6 @@
   "Fetching %1 / %2…": "Fetching %1 / %2…",
   "Fetching lyrics %1 / %2…": "Fetching lyrics %1 / %2…",
   "Fetching synced lyrics…": "Fetching synced lyrics…",
-  "Fetching…": "Fetching…",
   "Few or no recorded plays": "Few or no recorded plays",
   "File missing": "File missing",
   "File missing or unreadable — not playable": "File missing or unreadable — not playable",
@@ -433,7 +431,6 @@
   "No local mixes available yet.": "No local mixes available yet.",
   "No lyrics found online for this track": "No lyrics found online for this track",
   "No lyrics loaded for this track": "No lyrics loaded for this track",
-  "No lyrics loaded yet": "No lyrics loaded yet",
   "No matching album metadata was found": "No matching album metadata was found",
   "No matching covers were found": "No matching covers were found",
   "No matching lyrics were found online": "No matching lyrics were found online",
@@ -586,7 +583,6 @@
   "Search covers all genres and clears the genre filter.": "Search covers all genres and clears the genre filter.",
   "Search library": "Search library",
   "Search songs, albums, artists": "Search songs, albums, artists",
-  "Searching for lyrics…": "Searching for lyrics…",
   "Seek backward or forward 5 seconds": "Seek backward or forward 5 seconds",
   "Select between 1 and 500 tracks.": "Select between 1 and 500 tracks.",
   "Selected audio files will be moved to your desktop Trash (reversible, never permanently deleted). If a file cannot be moved to Trash, that track stays in your library and is reported below.": "Selected audio files will be moved to your desktop Trash (reversible, never permanently deleted). If a file cannot be moved to Trash, that track stays in your library and is reported below.",

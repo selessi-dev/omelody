@@ -12,18 +12,18 @@ Omelody is a native, offline-first music player for Linux / Omarchy built with C
 | :---: | :---: |
 | ![Albums Grid](docs/albums.png) | ![Karaoke Lyrics](docs/lyrics.png) |
 
-| Private Local Listening Stats |
-| :---: |
-| ![Listening Stats](docs/stats.png) |
+| Private Local Listening Stats | Live Home Hero, Visualizer & Synced Lyrics |
+| :---: | :---: |
+| ![Listening Stats](docs/stats.png) | ![Live Visualizer & Lyrics Demo](docs/demo.gif) |
 
 ## Highlights
 
-- **Home & Local Algorithmic Mixes:** Resume the current queue, explore **Made for you** offline mixes (**Supermix**, **Replay Mix**, and **Discover Mix**) with honest track/listening-time eligibility gates, a Mix Preview sheet, playlist export, and **skip-aware live adaptive steering** (skipping tracks dynamically shifts the unplayed tail away from skipped genres/artists toward preferred listening), plus recent plays, date-filtered additions, Daily Mix, Rediscover, and customizable section visibility, ordering, pinning, and density. Optional sections include favorites, heavy rotation, On This Day, listening milestones, exact-tag genres, and album-group suggestions. Navigating or refreshing Home never replaces the current queue.
+- **Home Player Hero & Local Algorithmic Mixes:** Docked 2-tier responsive **Home Player Hero** (with live **Artwork | Visualizer** toggle and smooth scroll handoff to the bottom player bar), **Made for you** offline mixes (**Endless Supermix** with automatic low-water continuation replenishment, **Replay Mix**, and **Discover Mix**) with honest track/listening-time eligibility gates, a Mix Preview sheet, playlist export, and **bidirectional live session steering** (skips and completions dynamically adapt the unplayed tail away from skipped genres/artists toward preferred listening), plus recent plays, date-filtered additions, Daily Mix, Rediscover, and customizable section visibility, ordering, pinning, and density. Optional sections include favorites, heavy rotation, On This Day, listening milestones, exact-tag genres, and album-group suggestions. Navigating or refreshing Home never replaces the current queue.
 - **100% Offline-First & Privacy-Respecting:** Read-only TagLib indexing, local SQLite library (`0600` permissions inside `0700` data dir), and a 3-step first-run walkthrough where optional online lookups (keyless HTTPS Deezer/iTunes artwork & metadata, LRCLIB synced lyrics) are strictly opt-in.
 - **Audiophile Playback Engine:** GStreamer `playbin` with gapless transitions, optional crossfade, 10-band graphic equalizer with presets, ReplayGain (`rgvolume` + `rglimiter`), PipeWire/PulseAudio live output device switching, lossless audio quality badges (`FLAC · 44.1 kHz`, `OPUS · 160 kbps`), and clean resume-position seeking.
 - **Modern Desktop Library UX:** Smooth Wayland/X11 inertial wheel and touchpad scrolling, collapsible icon-rail sidebar, themed overflow scrollbars, responsive Albums & Artists grids, reviewable album-grouping corrections and split-album suggestions, dedicated **Library management** tools (Split albums, grouped Duplicate review with opt-in SHA-256 verification, reversible Hidden tracks, and optional Desktop Trash), playback bar / Now Playing favorite & context actions, multi-select (`Ctrl`/`Shift`-click) with floating bulk bar, right-click context menus, drag-tracks-to-sidebar-playlists, drag-to-reorder queue & playlists, smart views (Recently Played, Most Played, Recently Added, Duplicates), Track Info & opt-in Tag Editor, and M3U/M3U8 import/export.
 - **Optional YouTube Import:** Install `yt-dlp` and `ffmpeg`, then choose **Import** in the library toolbar. Audio is downloaded as MP3 into the chosen folder and indexed locally, with optional playlist creation, per-item playlist progress, and an in-memory **Import report** when downloader errors occur. Canceling keeps and imports completed tracks. Download only content you have permission to use.
-- **Visualizer Studio (11 Modes) & Dedicated Karaoke Lyrics:** 60 FPS precomputed-FFT spectrum + zero-crossing oscilloscope powering Hybrid, Spectrum, Scope, Bloom, GPU GLSL Shaders (Nebula & Tunnel), Bricks, Nova, TubeAmp, Nightrider, and LED Burst — plus a dedicated full-stage synced Karaoke Lyrics screen (`L`) and compact Hyprland-friendly Mini-Player (`M`). When playback is paused, the player-bar spectrum settles to a static baseline and releases its audio analysis until playback resumes.
+- **Unified Now Playing, Karaoke Lyrics & Visualizer Studio (11 Modes):** Expandable Now Playing sheet (`N`) rising smoothly from the player bar with hero artwork, in-pane live **Artwork | Visualizer** toggle (`V`), **Up next** queue, and **Synced Karaoke Lyrics** (`L` — click-to-seek, auto-centering active line), plus a 60 FPS precomputed-FFT spectrum + zero-crossing oscilloscope powering Hybrid, Spectrum, Scope, Bloom, GPU GLSL Shaders (Nebula & Tunnel), Bricks, Nova, TubeAmp, Nightrider, and LED Burst, Fullscreen Visualizer (`F`), and a sticky Hyprland-friendly Mini-Player (`M`). When playback is paused, the player-bar spectrum settles to a static baseline and releases its audio analysis until playback resumes.
 - **Private Local Listening Stats ("Your Wrapped, Anytime"):** Press `S` anytime for 100% offline measured listening time, daily activity charts, listening streaks, and clickable Top Tracks, Artists, and Albums across This Week, This Month, and All Time.
 - **Single-Instance CLI & Native Omarchy Shell Bar Plugin:** Fast headless D-Bus CLI control plus a reactive Quickshell bar widget (`plugin/selessi.omelody`) that appears automatically only when Omelody is running, with favorite, shuffle, repeat, and transport controls.
 
@@ -95,9 +95,9 @@ omelody status [--json]     # Print current playback status or compact JSON
 | `Ctrl+M` | Mute or unmute |
 | `Ctrl+F` | Focus library search |
 | `0` – `6` | Switch library views (Home, All songs, Albums, Artists, Favorites, Playlists, Library management) |
-| `V` / `F` | Toggle Visualizer stage / Fullscreen visualizer (`C` for Studio drawer, `[` / `]` to switch mode) |
-| `L` | Toggle dedicated Karaoke Lyrics stage |
-| `N` / `U` | Toggle Now Playing pane / Up Next queue |
+| `V` / `F` | Toggle Visualizer (in-pane inside Now Playing, or standalone stage) / Fullscreen visualizer (`C` for Studio drawer, `[` / `]` to switch mode) |
+| `L` | Open or close Synced Karaoke Lyrics inside Now Playing |
+| `N` / `U` | Toggle expandable Now Playing sheet / Up Next queue |
 | `M` | Toggle compact pop-out Mini-Player |
 | `E` / `I` | Toggle 10-band Equalizer / Track Info & Tag Editor |
 | `S` | Open private Listening Stats |
