@@ -290,6 +290,7 @@ public:
 
     // Library actions
     Q_INVOKABLE bool openExternalPath(const QString &path);
+    Q_INVOKABLE void pinMiniPlayerWindow();
     Q_INVOKABLE void chooseFolder();
     Q_INVOKABLE void scanFolder(const QString &folderPath);
     Q_INVOKABLE void rescanSource(qint64 sourceId);

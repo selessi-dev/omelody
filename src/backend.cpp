@@ -849,6 +849,8 @@ QVariantMap Backend::mprisMetadata() const {
         meta.insert(QStringLiteral("mpris:length"), static_cast<qlonglong>(track.durationSeconds) * 1000000LL);
     if (!track.artworkPath.isEmpty())
         meta.insert(QStringLiteral("mpris:artUrl"), QUrl::fromLocalFile(track.artworkPath).toString());
+    meta.insert(QStringLiteral("omelody:favorite"), currentTrackFavorite());
+    meta.insert(QStringLiteral("omelody:inLibrary"), currentTrackInLibrary());
     return meta;
 }
 
@@ -860,6 +862,8 @@ QVariantMap Backend::controlStatus() const {
         {QStringLiteral("artist"), currentArtist()},
         {QStringLiteral("album"), currentAlbum()},
         {QStringLiteral("artworkUrl"), currentArtworkUrl()},
+        {QStringLiteral("favorite"), currentTrackFavorite()},
+        {QStringLiteral("inLibrary"), currentTrackInLibrary()},
         {QStringLiteral("position"), positionSeconds()},
         {QStringLiteral("duration"), durationSeconds()},
         {QStringLiteral("volume"), volume()},
@@ -3190,6 +3194,19 @@ qint64 Backend::saveMixAsPlaylist(const QString &mixId, const QString &name) {
     return created.id;
 }
 
+void Backend::pinMiniPlayerWindow() {
+    if (m_useFakeAudio || qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE")
+        || !qEnvironmentVariableIsEmpty("OMARCHY_LOOK_SCREENSHOT"))
+        return;
+    // Wait briefly so Hyprland has mapped the newly shown Wayland surface before dispatching pin.
+    QTimer::singleShot(140, this, [] {
+        QProcess::startDetached(
+            QStringLiteral("hyprctl"),
+            {QStringLiteral("--batch"),
+             QStringLiteral("dispatch setfloating title:^(Omelody Mini)$; dispatch pin title:^(Omelody Mini)$")});
+    });
+}
+
 bool Backend::setHomePreferences(const QVariantMap &preferences) {
     QString error;
     if (!m_database.saveHomePreferences(preferences, &error)) {
@@ -4260,6 +4277,8 @@ void Backend::toggleFavorite(qint64 trackId) {
     m_searchTracksModel.updateFavorite(trackId, nowFav);
     m_favoritesModel.setFavoriteIds(m_favoriteIds);
     m_favoritesModel.setTracks(m_database.favoriteTracks());
+    if (trackId == currentTrackId())
+        pushMprisMetadata();
     emit homeHistoryChanged();
 }
 

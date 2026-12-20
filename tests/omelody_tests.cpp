@@ -5442,6 +5442,84 @@ private slots:
         QVERIFY2(warnings.isEmpty(), qPrintable(QStringLiteral("Unexpected QML warnings: %1").arg(warnings.size())));
     }
 
+    void visualizerRecordsStereoChannelsAndReactsToFrequencyBands() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString dummyWav = dir.filePath("silence.wav");
+        QVERIFY(writeSineWav(dummyWav, 440.0, 5.0));
+
+        constexpr int sr = 44100;
+        constexpr int frames = 2048;
+
+        // Helper: create a fake-sink AudioEngine in Playing state so sampleAnalysis() runs the live analyzer path.
+        // 1. Stereo Left-only 120 Hz bass tone: leftRms strong, rightRms near zero, low bands > high bands.
+        {
+            AudioEngine engine(true /* fakeAudio */);
+            engine.setAnalysisEnabled(true);
+            QVERIFY(engine.playFile(dummyWav, 5.0));
+            QTRY_COMPARE(engine.status(), AudioEngine::Status::Playing);
+            QVector<float> leftBass(frames * 2, 0.0f);
+            for (int i = 0; i < frames; ++i) {
+                leftBass[i * 2] = 0.8f * std::sin(2.0 * M_PI * 120.0 * i / sr);
+                leftBass[i * 2 + 1] = 0.0f;
+            }
+            engine.ingestPcm(leftBass.constData(), static_cast<size_t>(leftBass.size()) * sizeof(float),
+                             1 /* FmtF32LE */, 2, sr);
+            AudioAnalysisFrame fLeft = engine.sampleAnalysis();
+            QVERIFY(fLeft.active);
+            QVERIFY2(fLeft.leftRms > 0.15f, qPrintable(QString::number(fLeft.leftRms)));
+            QVERIFY2(fLeft.rightRms < 0.01f, qPrintable(QString::number(fLeft.rightRms)));
+            float lowSum = 0.0f, highSum = 0.0f;
+            for (int b = 0; b < 12; ++b) lowSum += fLeft.spectrum[static_cast<size_t>(b)];
+            for (int b = 40; b < 56; ++b) highSum += fLeft.spectrum[static_cast<size_t>(b)];
+            QVERIFY2(lowSum > highSum * 2.0f, "Expected bass tone to dominate low spectrum bands");
+            engine.stop();
+        }
+
+        // 2. Stereo Right-only 6000 Hz treble tone: rightRms strong, leftRms near zero, high bands > low bands.
+        {
+            AudioEngine engineRight(true /* fakeAudio */);
+            engineRight.setAnalysisEnabled(true);
+            QVERIFY(engineRight.playFile(dummyWav, 5.0));
+            QTRY_COMPARE(engineRight.status(), AudioEngine::Status::Playing);
+            QVector<float> rightTreble(frames * 2, 0.0f);
+            for (int i = 0; i < frames; ++i) {
+                rightTreble[i * 2] = 0.0f;
+                rightTreble[i * 2 + 1] = 0.8f * std::sin(2.0 * M_PI * 6000.0 * i / sr);
+            }
+            engineRight.ingestPcm(rightTreble.constData(), static_cast<size_t>(rightTreble.size()) * sizeof(float),
+                                  1 /* FmtF32LE */, 2, sr);
+            AudioAnalysisFrame fRight = engineRight.sampleAnalysis();
+            QVERIFY(fRight.active);
+            QVERIFY2(fRight.rightRms > 0.15f, qPrintable(QString::number(fRight.rightRms)));
+            QVERIFY2(fRight.leftRms < 0.01f, qPrintable(QString::number(fRight.leftRms)));
+            float lowSumR = 0.0f, highSumR = 0.0f;
+            for (int b = 0; b < 12; ++b) lowSumR += fRight.spectrum[static_cast<size_t>(b)];
+            for (int b = 40; b < 60; ++b) highSumR += fRight.spectrum[static_cast<size_t>(b)];
+            QVERIFY2(highSumR > lowSumR * 2.0f, "Expected 6kHz tone to dominate high spectrum bands");
+            engineRight.stop();
+        }
+
+        // 3. 5.1 multi-channel signal with energy only in Center channel (ch 2): must still drive spectrum!
+        {
+            AudioEngine engineSurround(true /* fakeAudio */);
+            engineSurround.setAnalysisEnabled(true);
+            QVERIFY(engineSurround.playFile(dummyWav, 5.0));
+            QTRY_COMPARE(engineSurround.status(), AudioEngine::Status::Playing);
+            QVector<float> surroundCenter(frames * 6, 0.0f);
+            for (int i = 0; i < frames; ++i)
+                surroundCenter[i * 6 + 2] = 0.9f * std::sin(2.0 * M_PI * 880.0 * i / sr);
+            engineSurround.ingestPcm(surroundCenter.constData(), static_cast<size_t>(surroundCenter.size()) * sizeof(float),
+                                     1 /* FmtF32LE */, 6, sr);
+            AudioAnalysisFrame fSurround = engineSurround.sampleAnalysis();
+            QVERIFY(fSurround.active);
+            float surroundPeak = 0.0f;
+            for (float v : fSurround.spectrum) surroundPeak = qMax(surroundPeak, v);
+            QVERIFY2(surroundPeak > 0.05f, "Expected 5.1 center channel energy to appear in spectrum");
+            engineSurround.stop();
+        }
+    }
+
 };
 
 QTEST_MAIN(OmelodyTests)

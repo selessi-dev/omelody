@@ -1056,9 +1056,21 @@ void AudioEngine::ingestPcm(const void *data, size_t size, int formatCode, int c
     double sumR = 0.0;
     size_t counted = 0;
     for (size_t f = startFrame; f < totalFrames; ++f) {
-        const float left = sampleAt(f * static_cast<size_t>(ch));
-        const float right = ch >= 2 ? sampleAt(f * static_cast<size_t>(ch) + 1) : left;
-        const float mono = 0.5f * (left + right);
+        const size_t base = f * static_cast<size_t>(ch);
+        const float left = sampleAt(base);
+        const float right = ch >= 2 ? sampleAt(base + 1) : left;
+        float mono = 0.0f;
+        if (ch == 1) {
+            mono = left;
+        } else if (ch == 2) {
+            mono = 0.5f * (left + right);
+        } else {
+            // Include center/LFE/surround channels in the FFT downmix so multi-channel tracks never drop out.
+            float sum = left + right;
+            for (int c = 2; c < ch; ++c)
+                sum += sampleAt(base + static_cast<size_t>(c));
+            mono = sum / static_cast<float>(ch);
+        }
         m_pcmRing[m_pcmWritePos] = mono;
         m_pcmWritePos = (m_pcmWritePos + 1) & (kFftSize - 1);
         sumL += static_cast<double>(left) * left;
