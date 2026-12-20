@@ -95,7 +95,7 @@ AbstractButton {
                       : 0)
     opacity: root.enabled ? 1.0 : 0.42
 
-    scale: root.down && root.enabled ? 0.96 : 1.0
+    scale: (!root.reducedMotion && root.down && root.enabled) ? 0.96 : 1.0
     Behavior on scale {
         NumberAnimation {
             duration: root.reducedMotion ? 0 : 110
@@ -117,11 +117,20 @@ AbstractButton {
         cursorShape: root.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
     }
 
+    Keys.onReturnPressed: if (root.enabled) root.clicked()
+    Keys.onSpacePressed: if (root.enabled) root.clicked()
+    Keys.onShortcutOverride: function(event) {
+        if (event.key === Qt.Key_Space && root.activeFocus)
+            event.accepted = true
+    }
+
     background: Rectangle {
         radius: root.cornerRadius
         color: root.resolvedFillColor
-        border.width: root.variant === "ghost" && !root.hovered ? 0 : 1
-        border.color: root.resolvedBorderColor
+        border.width: root.activeFocus ? 2 : (root.variant === "ghost" && !root.hovered ? 0 : 1)
+        border.color: root.activeFocus
+                      ? (root.isHighlighted ? root.foregroundColor : root.accentColor)
+                      : root.resolvedBorderColor
 
         Behavior on color {
             ColorAnimation {

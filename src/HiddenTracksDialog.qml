@@ -93,7 +93,7 @@ Dialog {
                 readonly property string statusKey: modelData.status || "missing_file"
 
                 width: hiddenList.width
-                implicitHeight: rowLayout.implicitHeight + 18
+                implicitHeight: rowLayout.implicitHeight + 20
                 radius: 8
                 color: dialog.surfaceColor
                 border.color: dialog.borderColor

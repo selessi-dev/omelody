@@ -249,7 +249,7 @@ Dialog {
                     return lines.join("\n")
                 }
                 font.pixelSize: 11
-                color: dialog.appAccent
+                color: theme.colors.red
                 wrapMode: Text.WrapAnywhere
                 Layout.fillWidth: true
             }
@@ -287,7 +287,7 @@ Dialog {
                 delegate: Rectangle {
                     required property var modelData
                     width: ListView.view.width
-                    implicitHeight: hideRowCol.implicitHeight + 14
+                    implicitHeight: hideRowCol.implicitHeight + 16
                     radius: 6
                     color: dialog.surfaceColor
                     border.color: dialog.borderColor
@@ -381,7 +381,7 @@ Dialog {
                 readonly property real chosenKeepId: dialog.keepIdForGroup(modelData)
 
                 width: groupsList.width
-                implicitHeight: groupCol.implicitHeight + 20
+                implicitHeight: groupCol.implicitHeight + 24
                 radius: 10
                 color: dialog.surfaceColor
                 border.color: dialog.borderColor
@@ -450,7 +450,7 @@ Dialog {
                             readonly property bool isSuggested: modelData.trackId === groupCard.modelData.suggestedKeepId
 
                             Layout.fillWidth: true
-                            implicitHeight: copyLayout.implicitHeight + 14
+                            implicitHeight: copyLayout.implicitHeight + 16
                             radius: 7
                             color: isKept ? Qt.alpha(dialog.appAccent, 0.12) : "transparent"
                             border.color: isKept ? Qt.alpha(dialog.appAccent, 0.55) : dialog.borderColor

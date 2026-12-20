@@ -349,7 +349,7 @@ Item {
                         // Toggle Card 1: Auto-fetch artwork & metadata on launch
                         Rectangle {
                             Layout.fillWidth: true
-                            implicitHeight: metaRow.implicitHeight + 28
+                            implicitHeight: metaRow.implicitHeight + 32
                             radius: 12
                             color: root.panelColor
                             border.color: backend.autoFetchMissingOnLaunch ? Qt.alpha(root.appAccent, 0.45) : root.borderColor
@@ -392,7 +392,7 @@ Item {
                         // Toggle Card 2: Auto-fetch synced lyrics
                         Rectangle {
                             Layout.fillWidth: true
-                            implicitHeight: lyricsRow.implicitHeight + 28
+                            implicitHeight: lyricsRow.implicitHeight + 32
                             radius: 12
                             color: root.panelColor
                             border.color: backend.autoFetchLyrics ? Qt.alpha(root.appAccent, 0.45) : root.borderColor
@@ -488,7 +488,7 @@ Item {
                         // Theme mode picker
                         Rectangle {
                             Layout.fillWidth: true
-                            implicitHeight: themeCol.implicitHeight + 24
+                            implicitHeight: themeCol.implicitHeight + 28
                             radius: 12
                             color: root.panelColor
                             border.color: root.borderColor
@@ -541,7 +541,7 @@ Item {
                         // Compact playback/look toggles
                         Rectangle {
                             Layout.fillWidth: true
-                            implicitHeight: prefCol.implicitHeight + 24
+                            implicitHeight: prefCol.implicitHeight + 28
                             radius: 12
                             color: root.panelColor
                             border.color: root.borderColor

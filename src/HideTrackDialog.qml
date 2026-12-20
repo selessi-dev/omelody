@@ -123,7 +123,7 @@ Dialog {
             objectName: "hideTrackErrorLabel"
             visible: dialog.previewError !== ""
             text: dialog.previewError
-            color: Material.accent
+            color: theme.colors.red
             wrapMode: Text.WordWrap
             Layout.fillWidth: true
         }
@@ -132,7 +132,7 @@ Dialog {
         Rectangle {
             visible: !dialog.isBulk && dialog.trackId > 0
             Layout.fillWidth: true
-            implicitHeight: trackSummaryCol.implicitHeight + 18
+            implicitHeight: trackSummaryCol.implicitHeight + 20
             radius: 8
             color: dialog.surfaceColor
             border.color: dialog.borderColor
@@ -289,10 +289,10 @@ Dialog {
             delegate: Rectangle {
                 required property var modelData
                 width: ListView.view.width
-                implicitHeight: failCol.implicitHeight + 10
+                implicitHeight: failCol.implicitHeight + 12
                 radius: 6
                 color: dialog.surfaceColor
-                border.color: dialog.appAccent
+                border.color: theme.colors.red
                 border.width: 1
 
                 ColumnLayout {

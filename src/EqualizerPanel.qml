@@ -26,7 +26,7 @@ ColumnLayout {
             id: eqToggle
             objectName: "eqSwitch"
             checked: backend.eqEnabled
-            focusPolicy: Qt.NoFocus
+            focusPolicy: Qt.TabFocus
             onToggled: backend.setEqEnabled(checked)
         }
 
@@ -37,7 +37,7 @@ ColumnLayout {
             Layout.preferredWidth: 156
             model: backend.eqPresetNames
             currentIndex: Math.max(0, backend.eqPresetNames.indexOf(backend.eqPreset))
-            focusPolicy: Qt.NoFocus
+            focusPolicy: Qt.TabFocus
             Material.roundedScale: theme.radius
             onActivated: index => backend.applyEqPreset(backend.eqPresetNames[index])
         }
@@ -88,7 +88,7 @@ ColumnLayout {
                     to: 12
                     stepSize: 0.5
                     enabled: backend.eqEnabled
-                    focusPolicy: Qt.NoFocus
+                    focusPolicy: Qt.TabFocus
                     value: pressed ? value : bandCol.bandValue
                     onMoved: backend.setEqBand(bandCol.index, value)
                 }

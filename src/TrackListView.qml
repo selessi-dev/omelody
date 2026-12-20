@@ -679,6 +679,7 @@ Item {
         width: Math.min(parent.width - 24, bulkRow.implicitWidth + 24)
         height: 44
         radius: 22
+        clip: true
         color: root.panelColor
         border.color: Qt.alpha(root.appAccent, 0.5)
         border.width: 1

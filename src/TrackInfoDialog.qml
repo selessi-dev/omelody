@@ -7,6 +7,7 @@ Dialog {
     id: dlg
     objectName: "trackInfoDialog"
     anchors.centerIn: Overlay.overlay
+    width: Math.min(parent ? parent.width - 48 : 548, 548)
     modal: true
     title: qsTr("Track info")
     property color appBackground: theme.background

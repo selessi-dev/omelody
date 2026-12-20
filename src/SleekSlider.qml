@@ -7,6 +7,7 @@ Slider {
 
     property color accentColor: theme.accent
     property color trackColor: Qt.alpha(theme.foreground, 0.16)
+    property color handleBorderColor: Qt.alpha(theme.background, 0.65)
 
     implicitHeight: 20
     topPadding: 2
@@ -22,7 +23,7 @@ Slider {
         x: control.leftPadding
         y: control.topPadding + control.availableHeight / 2 - height / 2
         width: control.availableWidth
-        height: control.hovered || control.pressed ? 5 : 3.5
+        height: control.hovered || control.pressed || control.activeFocus ? 5 : 3.5
         radius: height / 2
         color: control.trackColor
 
@@ -41,8 +42,8 @@ Slider {
         implicitHeight: 12
         radius: 6
         color: control.accentColor
-        border.color: Qt.alpha(theme.background, 0.6)
-        border.width: 1
-        visible: control.enabled && (control.hovered || control.pressed)
+        border.color: control.activeFocus ? theme.foreground : control.handleBorderColor
+        border.width: control.activeFocus ? 2 : 1
+        visible: control.enabled && (control.hovered || control.pressed || control.activeFocus)
     }
 }

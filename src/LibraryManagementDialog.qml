@@ -60,7 +60,7 @@ Dialog {
         // Card 1: Split albums
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: splitCol.implicitHeight + 20
+            implicitHeight: splitCol.implicitHeight + 24
             radius: 10
             color: dialog.surfaceColor
             border.color: dialog.borderColor
@@ -108,7 +108,7 @@ Dialog {
         // Card 2: Duplicate review
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: dupCol.implicitHeight + 20
+            implicitHeight: dupCol.implicitHeight + 24
             radius: 10
             color: dialog.surfaceColor
             border.color: dialog.borderColor
@@ -155,7 +155,7 @@ Dialog {
         // Card 3: Hidden tracks
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: hiddenCol.implicitHeight + 20
+            implicitHeight: hiddenCol.implicitHeight + 24
             radius: 10
             color: dialog.surfaceColor
             border.color: dialog.borderColor

@@ -38,11 +38,44 @@ ApplicationWindow {
             return "#14161a"
         return theme.foreground
     }
+    function linearChannel(c) {
+        return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+    }
+    function relativeLuminance(col) {
+        const c = Qt.color(col)
+        return 0.2126 * linearChannel(c.r) + 0.7152 * linearChannel(c.g) + 0.0722 * linearChannel(c.b)
+    }
+    function contrastRatio(a, b) {
+        const la = relativeLuminance(a)
+        const lb = relativeLuminance(b)
+        return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
+    }
+    function ensureAaMuted(baseMuted, fg, bg) {
+        const start = Qt.color(baseMuted)
+        if (contrastRatio(start, bg) >= 4.5)
+            return start
+        const target = Qt.color(fg)
+        let lo = 0.0
+        let hi = 1.0
+        for (let i = 0; i < 12; ++i) {
+            const mid = (lo + hi) * 0.5
+            const cand = Qt.rgba(start.r + (target.r - start.r) * mid,
+                                 start.g + (target.g - start.g) * mid,
+                                 start.b + (target.b - start.b) * mid, 1.0)
+            if (contrastRatio(cand, bg) >= 4.5)
+                hi = mid
+            else
+                lo = mid
+        }
+        return Qt.rgba(start.r + (target.r - start.r) * hi,
+                       start.g + (target.g - start.g) * hi,
+                       start.b + (target.b - start.b) * hi, 1.0)
+    }
+
     readonly property color appAccent: backend.customAccent !== "" ? backend.customAccent : theme.accent
     readonly property color appAccentForeground: {
-        const c = Qt.color(appAccent)
-        const lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
-        return lum > 0.56 ? "#111111" : "#ffffff"
+        const lum = relativeLuminance(appAccent)
+        return (lum + 0.05) / 0.05 >= 1.05 / (lum + 0.05) ? "#111111" : "#ffffff"
     }
     readonly property color panelColor: {
         if (backend.themeMode === "amoled")
@@ -72,11 +105,12 @@ ApplicationWindow {
         return theme.light ? Qt.lighter(theme.background, 1.03) : Qt.lighter(theme.background, 1.16)
     }
     readonly property color mutedColor: {
+        let base = theme.colors.muted
         if (backend.themeMode === "amoled" || backend.themeMode === "dark")
-            return "#9ca3af"
-        if (backend.themeMode === "light")
-            return "#5a6270"
-        return theme.colors.muted
+            base = "#9ca3af"
+        else if (backend.themeMode === "light")
+            base = "#5a6270"
+        return ensureAaMuted(base, appForeground, surfaceColor)
     }
     readonly property color selectionColor: {
         if (backend.themeMode === "amoled")
@@ -575,7 +609,7 @@ ApplicationWindow {
                                 { idx: 2, icon: "artist", label: qsTr("Artists") },
                                 { idx: 3, icon: "heart", label: qsTr("Favorites") },
                                 { idx: 4, icon: "playlist", label: qsTr("Playlists") },
-                                { idx: 6, icon: "library-manage", label: qsTr("Library management") }
+                                { idx: 6, icon: "library-manage", label: qsTr("Manage library") }
                             ]
                             delegate: Rectangle {
                                 id: navItem
@@ -1592,7 +1626,16 @@ ApplicationWindow {
                                                 variant: "pill"
                                                 active: true
                                                 iconName: "close"
+                                                iconSize: 11
                                                 text: qsTr("Genre tag: %1").arg(backend.genreFilter)
+                                                implicitHeight: 28
+                                                fontSize: 11
+                                                horizontalPadding: 10
+                                                accentColor: win.appAccent
+                                                accentForeground: win.appAccentForeground
+                                                foregroundColor: win.appForeground
+                                                mutedColor: win.mutedColor
+                                                reducedMotion: backend.reducedMotion
                                                 onClicked: backend.setGenreFilter("")
                                             }
                                             SleekButton {
@@ -1827,8 +1870,8 @@ ApplicationWindow {
                                                                 border.color: Qt.alpha(win.appBackground, 0.45)
                                                                 border.width: 1
 
-                                                                Behavior on opacity { NumberAnimation { duration: 140 } }
-                                                                Behavior on anchors.bottomMargin { NumberAnimation { duration: 140 } }
+                                                                Behavior on opacity { NumberAnimation { duration: backend.reducedMotion ? 0 : 140 } }
+                                                                Behavior on anchors.bottomMargin { NumberAnimation { duration: backend.reducedMotion ? 0 : 140 } }
 
                                                                 Icon {
                                                                     anchors.centerIn: parent
