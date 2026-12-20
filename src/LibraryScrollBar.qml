@@ -20,7 +20,7 @@ ScrollBar {
         implicitWidth: 6
         radius: width / 2
         color: root.pressed ? root.accentColor : root.foregroundColor
-        opacity: root.pressed || root.hovered ? 1 : 0.65
+        opacity: root.pressed ? 0.92 : (root.hovered ? 0.64 : 0.36)
         Behavior on opacity { NumberAnimation { duration: root.reducedMotion ? 0 : 120 } }
         Behavior on color { ColorAnimation { duration: root.reducedMotion ? 0 : 120 } }
     }

@@ -61,12 +61,14 @@ Item {
         border.color: root.borderColor
         border.width: 1
 
-        // Subtle ambient top wash
+        // Subtle ambient top wash (rounded to match card's top corners cleanly)
         Rectangle {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
+            anchors.margins: 1
             height: 180
+            radius: Math.max(0, card.radius - 1)
             gradient: Gradient {
                 GradientStop { position: 0.0; color: Qt.alpha(root.appAccent, root.appLight ? 0.10 : 0.16) }
                 GradientStop { position: 1.0; color: "transparent" }
@@ -196,10 +198,11 @@ Item {
                             }
                         }
 
-                        // Compact feature highlights
-                        RowLayout {
+                        // Compact feature highlights (wraps gracefully on narrower widths or longer translations)
+                        Flow {
+                            id: featurePillsFlow
                             Layout.fillWidth: true
-                            spacing: 10
+                            spacing: 8
                             Repeater {
                                 model: [
                                     { icon: "shield", label: qsTr("100% offline by default") },
@@ -208,22 +211,28 @@ Item {
                                 ]
                                 delegate: Rectangle {
                                     required property var modelData
-                                    Layout.fillWidth: true
-                                    implicitHeight: 42
+                                    width: Math.min(featurePillsFlow.width, featurePillRow.implicitWidth + 24)
+                                    height: 38
                                     radius: 10
+                                    clip: true
                                     color: root.surfaceColor
                                     border.color: root.borderColor
                                     border.width: 1
 
                                     RowLayout {
-                                        anchors.centerIn: parent
+                                        id: featurePillRow
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 12
+                                        anchors.rightMargin: 12
                                         spacing: 7
                                         Icon { name: modelData.icon; size: 15; color: root.appAccent }
                                         Label {
+                                            Layout.fillWidth: true
                                             text: modelData.label
                                             font.pixelSize: 12
                                             font.bold: true
                                             color: root.appForeground
+                                            elide: Text.ElideRight
                                         }
                                     }
                                 }
@@ -555,11 +564,12 @@ Item {
 
                                 RowLayout {
                                     Layout.fillWidth: true
+                                    spacing: 14
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         spacing: 1
-                                        Label { text: qsTr("Ambient album glow"); font.pixelSize: 13; font.bold: true; color: root.appForeground }
-                                        Label { text: qsTr("Subtly tints the workspace with the active track's artwork"); font.pixelSize: 11; color: root.mutedColor }
+                                        Label { Layout.fillWidth: true; text: qsTr("Ambient album glow"); font.pixelSize: 13; font.bold: true; color: root.appForeground; wrapMode: Text.WordWrap }
+                                        Label { Layout.fillWidth: true; text: qsTr("Subtly tints the workspace with the active track's artwork"); font.pixelSize: 11; color: root.mutedColor; wrapMode: Text.WordWrap }
                                     }
                                     Switch {
                                         checked: backend.ambientGlow
@@ -572,11 +582,12 @@ Item {
 
                                 RowLayout {
                                     Layout.fillWidth: true
+                                    spacing: 14
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         spacing: 1
-                                        Label { text: qsTr("Gapless playback"); font.pixelSize: 13; font.bold: true; color: root.appForeground }
-                                        Label { text: qsTr("Seamless transitions for live albums and continuous mixes"); font.pixelSize: 11; color: root.mutedColor }
+                                        Label { Layout.fillWidth: true; text: qsTr("Gapless playback"); font.pixelSize: 13; font.bold: true; color: root.appForeground; wrapMode: Text.WordWrap }
+                                        Label { Layout.fillWidth: true; text: qsTr("Seamless transitions for live albums and continuous mixes"); font.pixelSize: 11; color: root.mutedColor; wrapMode: Text.WordWrap }
                                     }
                                     Switch {
                                         checked: backend.gapless
@@ -589,11 +600,12 @@ Item {
 
                                 RowLayout {
                                     Layout.fillWidth: true
+                                    spacing: 14
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         spacing: 1
-                                        Label { text: qsTr("Desktop track notifications"); font.pixelSize: 13; font.bold: true; color: root.appForeground }
-                                        Label { text: qsTr("Show a brief notification when tracks change in the background"); font.pixelSize: 11; color: root.mutedColor }
+                                        Label { Layout.fillWidth: true; text: qsTr("Desktop track notifications"); font.pixelSize: 13; font.bold: true; color: root.appForeground; wrapMode: Text.WordWrap }
+                                        Label { Layout.fillWidth: true; text: qsTr("Show a brief notification when tracks change in the background"); font.pixelSize: 11; color: root.mutedColor; wrapMode: Text.WordWrap }
                                     }
                                     Switch {
                                         checked: backend.notificationsEnabled

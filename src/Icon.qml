@@ -104,6 +104,8 @@ Item {
             return "M9 18l6-6l-6-6"
         case "chevron-down":
             return "M6 9l6 6l6-6"
+        case "chevron-up":
+            return "M18 15l-6-6l-6 6"
         default:
             return "M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0 -20"
         }

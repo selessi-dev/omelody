@@ -9,6 +9,7 @@ Dialog {
     anchors.centerIn: Overlay.overlay
     width: Math.min(parent ? parent.width - 48 : 548, 548)
     modal: true
+    Overlay.modal: Rectangle { color: Qt.alpha("#000000", (dlg.appBackground.r * 0.299 + dlg.appBackground.g * 0.587 + dlg.appBackground.b * 0.114) > 0.5 ? 0.34 : 0.60) }
     title: qsTr("Track info")
     property color appBackground: theme.background
     property color appForeground: theme.foreground

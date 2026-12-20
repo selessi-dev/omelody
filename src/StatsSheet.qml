@@ -492,7 +492,8 @@ Item {
                                         }
 
                                         Label {
-                                            Layout.preferredWidth: 64
+                                            Layout.minimumWidth: 64
+                                            Layout.preferredWidth: Math.max(64, implicitWidth)
                                             horizontalAlignment: Text.AlignRight
                                             text: qsTr("%Ln plays", "", tStatRow.modelData.plays)
                                             font.pixelSize: 11

@@ -1200,8 +1200,42 @@ Item {
                             enabled: modelData.id !== "continue"
                             onClicked: { if (activeFocus) root.restoreCustomizationFocus(modelData.id, "pinned"); root.updateSection(index, "pinned", checked) }
                         }
-                        Button { id: upButton; objectName: "homeSectionUp_" + modelData.id; text: qsTr("Up"); enabled: modelData.id !== "continue" && index > 0 && root.displayedSections()[index - 1].id !== "continue" && root.displayedSections()[index - 1].pinned === modelData.pinned; Accessible.name: qsTr("Move %1 up").arg(root.sectionTitle(modelData.id)); onClicked: { if (activeFocus) root.restoreCustomizationFocus(modelData.id, "up"); root.moveSection(index, -1) } }
-                        Button { id: downButton; objectName: "homeSectionDown_" + modelData.id; text: qsTr("Down"); enabled: modelData.id !== "continue" && index + 1 < root.displayedSections().length && root.displayedSections()[index + 1].pinned === modelData.pinned; Accessible.name: qsTr("Move %1 down").arg(root.sectionTitle(modelData.id)); onClicked: { if (activeFocus) root.restoreCustomizationFocus(modelData.id, "down"); root.moveSection(index, 1) } }
+                        SleekButton {
+                            id: upButton
+                            objectName: "homeSectionUp_" + modelData.id
+                            text: qsTr("Up")
+                            variant: "subtle"
+                            implicitHeight: 30
+                            horizontalPadding: 10
+                            focusPolicy: Qt.TabFocus
+                            activeFocusOnTab: true
+                            accentColor: root.appAccent
+                            accentForeground: root.appAccentForeground
+                            foregroundColor: root.appForeground
+                            mutedColor: root.mutedColor
+                            reducedMotion: root.reducedMotion
+                            enabled: modelData.id !== "continue" && index > 0 && root.displayedSections()[index - 1].id !== "continue" && root.displayedSections()[index - 1].pinned === modelData.pinned
+                            Accessible.name: qsTr("Move %1 up").arg(root.sectionTitle(modelData.id))
+                            onClicked: { if (activeFocus) root.restoreCustomizationFocus(modelData.id, "up"); root.moveSection(index, -1) }
+                        }
+                        SleekButton {
+                            id: downButton
+                            objectName: "homeSectionDown_" + modelData.id
+                            text: qsTr("Down")
+                            variant: "subtle"
+                            implicitHeight: 30
+                            horizontalPadding: 10
+                            focusPolicy: Qt.TabFocus
+                            activeFocusOnTab: true
+                            accentColor: root.appAccent
+                            accentForeground: root.appAccentForeground
+                            foregroundColor: root.appForeground
+                            mutedColor: root.mutedColor
+                            reducedMotion: root.reducedMotion
+                            enabled: modelData.id !== "continue" && index + 1 < root.displayedSections().length && root.displayedSections()[index + 1].pinned === modelData.pinned
+                            Accessible.name: qsTr("Move %1 down").arg(root.sectionTitle(modelData.id))
+                            onClicked: { if (activeFocus) root.restoreCustomizationFocus(modelData.id, "down"); root.moveSection(index, 1) }
+                        }
                     }
                 }
                 RowLayout {
@@ -1383,7 +1417,8 @@ Item {
                                                 text: mixCard.modelData.subtitle
                                                 color: Qt.alpha(root.appForeground, 0.74)
                                                 font.pixelSize: 12
-                                                maximumLineCount: 1
+                                                wrapMode: Text.WordWrap
+                                                maximumLineCount: 2
                                                 elide: Text.ElideRight
                                                 Layout.fillWidth: true
                                             }
@@ -1396,7 +1431,8 @@ Item {
                                                        : root.panelSecondaryText
                                                 font.pixelSize: 11
                                                 font.weight: mixCard.isEligible ? Font.Medium : Font.Normal
-                                                maximumLineCount: 1
+                                                wrapMode: Text.WordWrap
+                                                maximumLineCount: 2
                                                 elide: Text.ElideRight
                                                 Layout.fillWidth: true
                                                 Layout.topMargin: 2
@@ -1448,6 +1484,7 @@ Item {
                                             objectName: "homeMixPreview_" + mixCard.modelData.id
                                             text: qsTr("Preview")
                                             variant: "subtle"
+                                            horizontalPadding: root.compact || root.width < 660 ? 9 : 12
                                             focusPolicy: Qt.TabFocus
                                             activeFocusOnTab: true
                                             accentColor: root.appAccent
@@ -1462,6 +1499,7 @@ Item {
                                             text: qsTr("Play")
                                             iconName: "play"
                                             variant: "primary"
+                                            horizontalPadding: root.compact || root.width < 660 ? 9 : 12
                                             focusPolicy: Qt.TabFocus
                                             activeFocusOnTab: true
                                             accentColor: root.appAccent
@@ -1611,6 +1649,9 @@ Item {
         parent: Overlay.overlay
         modal: true
         focus: true
+        Overlay.modal: Rectangle {
+            color: Qt.alpha("#000000", root.appLight ? 0.34 : 0.60)
+        }
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         width: Math.min(620, parent ? Math.max(320, parent.width - 48) : 620)
         height: Math.min(560, parent ? Math.max(300, parent.height - 64) : 560)

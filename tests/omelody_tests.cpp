@@ -5636,6 +5636,57 @@ private slots:
         }
     }
 
+    void e2eBlindQaRegressionGuards() {
+        // 1. CLI help must document `favorite`.
+        QVERIFY(Cli::helpText().contains(QStringLiteral("omelody favorite")));
+
+        // 2. Database::search matches genre as well as title/artist/album.
+        {
+            QTemporaryDir dir;
+            Database db;
+            QVERIFY(db.open(dir.filePath("genre_search.sqlite3")));
+            Track t;
+            t.path = "/tmp/postrock.flac";
+            t.title = "Quiet Storm";
+            t.artist = "Signal Horizon";
+            t.album = "Drift";
+            t.genre = "Post-Rock";
+            t.durationSeconds = 180.0;
+            QVERIFY(db.reconcileSource("/tmp", {t}).id > 0);
+            const auto results = db.search("Post-Rock");
+            QCOMPARE(results.tracks.size(), 1);
+            QCOMPARE(results.tracks.first().title, QString("Quiet Storm"));
+            QCOMPARE(results.albums.size(), 1);
+        }
+
+        // 3. Manual Next after passing qualifiesAsCompleted (>= 50% duration) records "completed", not "skipped".
+        {
+            QTemporaryDir dataDir;
+            QTemporaryDir musicDir;
+            QVERIFY(writeSineWav(musicDir.filePath("a.wav"), 330.0, 2.0));
+            QVERIFY(writeSineWav(musicDir.filePath("b.wav"), 440.0, 2.0));
+            Backend backend(dataDir.path(), true, false, new FakeFilePicker({}));
+            backend.scanFolder(musicDir.path());
+            QTRY_COMPARE_WITH_TIMEOUT(backend.totalTrackCount(), 2, 5000);
+            backend.setGapless(false);
+            backend.playLibraryTrack(backend.tracksModel()->trackIdAt(0));
+            // Wait ~1.25s (>50% of 2.0s) so qualifiesAsCompleted is true before pressing Next.
+            QTest::qWait(1350);
+            backend.nextTrack();
+            QTRY_COMPARE_WITH_TIMEOUT(backend.currentQueueIndex(), 1, 3000);
+            backend.stopPlayback();
+
+            sqlite3 *sql = nullptr;
+            QCOMPARE(sqlite3_open(dataDir.filePath("omelody.sqlite3").toUtf8().constData(), &sql), SQLITE_OK);
+            const auto closeSql = qScopeGuard([&] { sqlite3_close(sql); });
+            sqlite3_stmt *stmt = nullptr;
+            QCOMPARE(sqlite3_prepare_v2(sql, "SELECT outcome FROM play_history ORDER BY id LIMIT 1", -1, &stmt, nullptr), SQLITE_OK);
+            const auto finalize = qScopeGuard([&] { sqlite3_finalize(stmt); });
+            QCOMPARE(sqlite3_step(stmt), SQLITE_ROW);
+            QCOMPARE(QByteArray(reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0))), QByteArray("completed"));
+        }
+    }
+
 };
 
 QTEST_MAIN(OmelodyTests)

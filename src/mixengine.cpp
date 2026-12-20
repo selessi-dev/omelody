@@ -62,6 +62,7 @@ double seededJitter(quint64 seed, qint64 trackId) {
 
 struct TrackRecord {
     qint64 id = 0;
+    QString titleKey;
     QString artist;
     QString artistKey;
     QString albumKey;
@@ -131,7 +132,7 @@ bool loadSnapshot(sqlite3 *db, qint64 nowSeconds, LibrarySnapshot &snap, QString
             "SELECT t.id, COALESCE(t.artist, ''), COALESCE(t.genre, ''), COALESCE(t.year, 0), "
             "       t.play_count, t.last_played_at, "
             "       CASE WHEN f.track_id IS NOT NULL THEN 1 ELSE 0 END, "
-            "       COALESCE(t.album, '') "
+            "       COALESCE(t.album, ''), COALESCE(t.title, '') "
             "FROM tracks t "
             "LEFT JOIN favorites f ON f.track_id = t.id "
             "WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = t.path)";
@@ -158,6 +159,8 @@ bool loadSnapshot(sqlite3 *db, qint64 nowSeconds, LibrarySnapshot &snap, QString
             rec.isFavorite = sqlite3_column_int(stmt, 6) != 0;
             if (const auto *alb = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 7)))
                 rec.albumKey = normalizeArtistKey(QString::fromUtf8(alb, sqlite3_column_bytes(stmt, 7)));
+            if (const auto *ttl = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 8)))
+                rec.titleKey = normalizeArtistKey(QString::fromUtf8(ttl, sqlite3_column_bytes(stmt, 8)));
 
             const int idx = static_cast<int>(snap.tracks.size());
             snap.indexById.insert(rec.id, idx);
@@ -409,6 +412,12 @@ AvoidedSet computeAvoided(const SessionFeedback &feedback, const LibrarySnapshot
     return avoided;
 }
 
+QString trackIdentityKey(const TrackRecord &tr) {
+    if (tr.titleKey.isEmpty())
+        return {};
+    return tr.titleKey + QChar(0x1f) + tr.artistKey;
+}
+
 QString findPreferredTopic(const LibrarySnapshot &snap, const SessionFeedback &feedback,
                            const AvoidedSet &avoided, bool preferArtist) {
     if (!preferArtist) {
@@ -426,8 +435,8 @@ QString findPreferredTopic(const LibrarySnapshot &snap, const SessionFeedback &f
                 bestGenre = it.key();
             }
         }
-        if (!bestGenre.isEmpty())
-            return bestGenre;
+        // Keep topic types consistent (genre vs genre); never pair an avoided genre with an artist fallback.
+        return bestGenre;
     }
 
     QString bestArtist;
@@ -527,17 +536,21 @@ double trackTasteAffinity(const TrackRecord &tr, const LibrarySnapshot &snap,
 
 bool tryPickNext(const QVector<ScoredCandidate> &pool, int &cursor,
                  const LibrarySnapshot &snap,
-                 QSet<qint64> &usedIds,
-                 QHash<QString, int> &artistCounts,
+                 const QSet<qint64> &usedIds,
+                 const QSet<QString> &usedTitleKeys,
+                 const QHash<QString, int> &artistCounts,
                  int maxPerArtist,
                  const QString &lastArtistKey,
                  int *pickedIdx) {
-    // Prefer a candidate that does not repeat lastArtistKey and respects artist cap.
+    // Prefer a candidate that does not repeat lastArtistKey, duplicates, and respects artist cap.
     int fallbackPos = -1;
     for (int i = cursor; i < pool.size(); ++i) {
         const int idx = pool[i].trackIndex;
         const TrackRecord &tr = snap.tracks[idx];
         if (usedIds.contains(tr.id))
+            continue;
+        const QString idKey = trackIdentityKey(tr);
+        if (!idKey.isEmpty() && usedTitleKeys.contains(idKey))
             continue;
         if (!tr.artistKey.isEmpty() && artistCounts.value(tr.artistKey, 0) >= maxPerArtist)
             continue;
@@ -633,6 +646,7 @@ MixResult generateSupermix(const LibrarySnapshot &snap, qint64 nowSeconds, quint
     QVector<int> selected;
     selected.reserve(targetSize);
     QSet<qint64> usedIds;
+    QSet<QString> usedTitleKeys;
     QHash<QString, int> artistCounts;
     int coreUsed = 0, momentumUsed = 0, discoveryUsed = 0;
     int coreCur = 0, momentumCur = 0, discoveryCur = 0, fallbackCur = 0;
@@ -641,6 +655,9 @@ MixResult generateSupermix(const LibrarySnapshot &snap, qint64 nowSeconds, quint
         const TrackRecord &tr = snap.tracks[idx];
         selected.append(idx);
         usedIds.insert(tr.id);
+        const QString idKey = trackIdentityKey(tr);
+        if (!idKey.isEmpty())
+            usedTitleKeys.insert(idKey);
         if (!tr.artistKey.isEmpty())
             artistCounts[tr.artistKey] = artistCounts.value(tr.artistKey, 0) + 1;
     };
@@ -654,7 +671,7 @@ MixResult generateSupermix(const LibrarySnapshot &snap, qint64 nowSeconds, quint
                 return;
             const QString lastArtist = selected.isEmpty() ? QString() : snap.tracks[selected.last()].artistKey;
             int idx = -1;
-            if (tryPickNext(pool, cur, snap, usedIds, artistCounts, maxPerArtist, lastArtist, &idx)) {
+            if (tryPickNext(pool, cur, snap, usedIds, usedTitleKeys, artistCounts, maxPerArtist, lastArtist, &idx)) {
                 commitIdx(idx);
                 ++used;
                 progress = true;
@@ -672,7 +689,7 @@ MixResult generateSupermix(const LibrarySnapshot &snap, qint64 nowSeconds, quint
         while (selected.size() < targetSize) {
             const QString lastArtist = selected.isEmpty() ? QString() : snap.tracks[selected.last()].artistKey;
             int idx = -1;
-            if (!tryPickNext(*rolloverPools[p], *rolloverCurs[p], snap, usedIds, artistCounts, maxPerArtist, lastArtist, &idx))
+            if (!tryPickNext(*rolloverPools[p], *rolloverCurs[p], snap, usedIds, usedTitleKeys, artistCounts, maxPerArtist, lastArtist, &idx))
                 break;
             commitIdx(idx);
         }
@@ -752,17 +769,21 @@ MixResult generateReplayMix(const LibrarySnapshot &snap, qint64 /*nowSeconds*/, 
     QVector<int> selected;
     selected.reserve(targetSize);
     QSet<qint64> usedIds;
+    QSet<QString> usedTitleKeys;
     QHash<QString, int> artistCounts;
     int cur = 0;
 
     while (selected.size() < targetSize) {
         const QString lastArtist = selected.isEmpty() ? QString() : snap.tracks[selected.last()].artistKey;
         int idx = -1;
-        if (!tryPickNext(pool, cur, snap, usedIds, artistCounts, maxPerArtist, lastArtist, &idx))
+        if (!tryPickNext(pool, cur, snap, usedIds, usedTitleKeys, artistCounts, maxPerArtist, lastArtist, &idx))
             break;
         const TrackRecord &tr = snap.tracks[idx];
         selected.append(idx);
         usedIds.insert(tr.id);
+        const QString idKey = trackIdentityKey(tr);
+        if (!idKey.isEmpty())
+            usedTitleKeys.insert(idKey);
         if (!tr.artistKey.isEmpty())
             artistCounts[tr.artistKey] = artistCounts.value(tr.artistKey, 0) + 1;
     }
@@ -840,6 +861,7 @@ MixResult generateDiscoverMix(const LibrarySnapshot &snap, qint64 nowSeconds, qu
     QVector<int> selected;
     selected.reserve(targetSize);
     QSet<qint64> usedIds;
+    QSet<QString> usedTitleKeys;
     QHash<QString, int> artistCounts;
     QSet<QString> firstTenGenres;
     QSet<QString> firstTenArtists;
@@ -848,6 +870,9 @@ MixResult generateDiscoverMix(const LibrarySnapshot &snap, qint64 nowSeconds, qu
         const TrackRecord &tr = snap.tracks[idx];
         selected.append(idx);
         usedIds.insert(tr.id);
+        const QString idKey = trackIdentityKey(tr);
+        if (!idKey.isEmpty())
+            usedTitleKeys.insert(idKey);
         if (!tr.artistKey.isEmpty()) {
             artistCounts[tr.artistKey] = artistCounts.value(tr.artistKey, 0) + 1;
             if (selected.size() <= 10)
@@ -867,6 +892,9 @@ MixResult generateDiscoverMix(const LibrarySnapshot &snap, qint64 nowSeconds, qu
                 const TrackRecord &tr = snap.tracks[idx];
                 if (usedIds.contains(tr.id))
                     continue;
+                const QString idKey = trackIdentityKey(tr);
+                if (!idKey.isEmpty() && usedTitleKeys.contains(idKey))
+                    continue;
                 if (!tr.artistKey.isEmpty() && artistCounts.value(tr.artistKey, 0) >= maxPerArtist)
                     continue;
                 if (!tr.artistKey.isEmpty() && firstTenArtists.contains(tr.artistKey))
@@ -885,6 +913,9 @@ MixResult generateDiscoverMix(const LibrarySnapshot &snap, qint64 nowSeconds, qu
                 const TrackRecord &tr = snap.tracks[idx];
                 if (usedIds.contains(tr.id))
                     continue;
+                const QString idKey = trackIdentityKey(tr);
+                if (!idKey.isEmpty() && usedTitleKeys.contains(idKey))
+                    continue;
                 if (!tr.artistKey.isEmpty() && firstTenArtists.contains(tr.artistKey))
                     continue;
                 if (!lastArtist.isEmpty() && !tr.artistKey.isEmpty() && tr.artistKey == lastArtist)
@@ -895,7 +926,7 @@ MixResult generateDiscoverMix(const LibrarySnapshot &snap, qint64 nowSeconds, qu
             }
         }
         int idx = -1;
-        if (tryPickNext(pool, cur, snap, usedIds, artistCounts, maxPerArtist, lastArtist, &idx))
+        if (tryPickNext(pool, cur, snap, usedIds, usedTitleKeys, artistCounts, maxPerArtist, lastArtist, &idx))
             return idx;
         return -1;
     };
@@ -1085,8 +1116,18 @@ TailAdaptationResult adaptQueueTail(sqlite3 *db, MixKind kind, qint64 nowSeconds
         preferredDecade = ((preferredDecade / decadeVotes) / 10) * 10;
 
     // 1. Keep surviving unplayed tail tracks that are not excluded, not skipped, and not in avoided genre/artist.
+    QSet<QString> usedTitleKeys;
+    for (qint64 id : keptTrackIds) {
+        const auto it = snap.indexById.constFind(id);
+        if (it != snap.indexById.constEnd()) {
+            const QString idKey = trackIdentityKey(snap.tracks[it.value()]);
+            if (!idKey.isEmpty())
+                usedTitleKeys.insert(idKey);
+        }
+    }
     QVector<int> newTail;
     newTail.reserve(currentTailTrackIds.size());
+    QVector<int> removedTailIndices;
     int removedCount = 0;
     for (qint64 id : currentTailTrackIds) {
         const auto it = snap.indexById.constFind(id);
@@ -1096,11 +1137,16 @@ TailAdaptationResult adaptQueueTail(sqlite3 *db, MixKind kind, qint64 nowSeconds
         }
         const TrackRecord &tr = snap.tracks[it.value()];
         if (usedIds.contains(tr.id) || feedback.skippedTrackIds.contains(tr.id) || avoided.isAvoided(tr)) {
+            if (!usedIds.contains(tr.id) && !feedback.skippedTrackIds.contains(tr.id))
+                removedTailIndices.append(it.value());
             ++removedCount;
             continue;
         }
         newTail.append(it.value());
         usedIds.insert(tr.id);
+        const QString idKey = trackIdentityKey(tr);
+        if (!idKey.isEmpty())
+            usedTitleKeys.insert(idKey);
         if (!tr.artistKey.isEmpty())
             artistCounts[tr.artistKey] = artistCounts.value(tr.artistKey, 0) + 1;
     }
@@ -1111,9 +1157,11 @@ TailAdaptationResult adaptQueueTail(sqlite3 *db, MixKind kind, qint64 nowSeconds
     }
 
     // 2. Build replacement candidates from preferred genres (positive historical affinity, zero session skips)
-    //    with artist + decade proximity fallback for untagged libraries.
+    //    with artist + decade proximity fallback for untagged libraries, plus graceful fallback pools so
+    //    finite mixes never silently truncate when multiple genres have been skipped.
     QVector<ScoredCandidate> preferredPool;
     QVector<ScoredCandidate> secondaryPool;
+    QVector<ScoredCandidate> lowSkipFallbackPool;
     const qint64 cutoff90 = safeSubtract(nowSeconds, kWindow90Days);
 
     for (int i = 0; i < snap.tracks.size(); ++i) {
@@ -1127,13 +1175,15 @@ TailAdaptationResult adaptQueueTail(sqlite3 *db, MixKind kind, qint64 nowSeconds
 
         const double genreAff = !tr.genre.isEmpty() ? snap.genreAffinity.value(tr.genre, 0.0) : 0.0;
         const double artistAff = !tr.artistKey.isEmpty() ? snap.artistAffinity.value(tr.artistKey, 0.0) : 0.0;
-        const bool zeroSessionSkips = (tr.genre.isEmpty() || feedback.genreSkips.value(tr.genre, 0) == 0)
-                                      && (tr.artistKey.isEmpty() || feedback.artistSkips.value(tr.artistKey, 0) == 0);
+        const int sessionSkips = (tr.genre.isEmpty() ? 0 : feedback.genreSkips.value(tr.genre, 0))
+                                 + (tr.artistKey.isEmpty() ? 0 : feedback.artistSkips.value(tr.artistKey, 0));
+        const bool zeroSessionSkips = (sessionSkips == 0);
 
         double score = (genreAff * 2.2) + (artistAff * 1.5)
                        + (tr.isFavorite ? 0.8 : 0.0)
                        + (tr.completed90d * 0.4)
                        - (tr.skipped30d * 1.0)
+                       - (sessionSkips * 0.75)
                        + seededJitter(seed, tr.id) * 0.15;
 
         if (avoided.steeredByArtist && preferredDecade > 0 && tr.year > 1900) {
@@ -1158,27 +1208,61 @@ TailAdaptationResult adaptQueueTail(sqlite3 *db, MixKind kind, qint64 nowSeconds
             preferredPool.append({i, score, tr.id});
         else if (zeroSessionSkips)
             secondaryPool.append({i, score, tr.id});
+        else
+            lowSkipFallbackPool.append({i, score, tr.id});
     }
 
     sortScoredDesc(preferredPool);
     sortScoredDesc(secondaryPool);
+    sortScoredDesc(lowSkipFallbackPool);
 
     const int desiredTailSize = static_cast<int>(currentTailTrackIds.size());
     const int maxPerArtist = maxArtistCapForKind(kind);
-    int prefCur = 0, secCur = 0;
+    int prefCur = 0, secCur = 0, fallbackCur = 0;
+
+    auto appendTailIdx = [&](int idx) {
+        const TrackRecord &tr = snap.tracks[idx];
+        newTail.append(idx);
+        usedIds.insert(tr.id);
+        const QString idKey = trackIdentityKey(tr);
+        if (!idKey.isEmpty())
+            usedTitleKeys.insert(idKey);
+        if (!tr.artistKey.isEmpty())
+            artistCounts[tr.artistKey] = artistCounts.value(tr.artistKey, 0) + 1;
+    };
 
     while (newTail.size() < desiredTailSize) {
         const QString lastArtist = newTail.isEmpty() ? lastKeptArtist : snap.tracks[newTail.last()].artistKey;
         int idx = -1;
-        if (!tryPickNext(preferredPool, prefCur, snap, usedIds, artistCounts, maxPerArtist, lastArtist, &idx)) {
-            if (!tryPickNext(secondaryPool, secCur, snap, usedIds, artistCounts, maxPerArtist, lastArtist, &idx))
-                break;
+        if (!tryPickNext(preferredPool, prefCur, snap, usedIds, usedTitleKeys, artistCounts, maxPerArtist, lastArtist, &idx)
+            && !tryPickNext(secondaryPool, secCur, snap, usedIds, usedTitleKeys, artistCounts, maxPerArtist, lastArtist, &idx)
+            && !tryPickNext(lowSkipFallbackPool, fallbackCur, snap, usedIds, usedTitleKeys, artistCounts, maxPerArtist, lastArtist, &idx)) {
+            break;
         }
-        const TrackRecord &tr = snap.tracks[idx];
-        newTail.append(idx);
-        usedIds.insert(tr.id);
-        if (!tr.artistKey.isEmpty())
-            artistCounts[tr.artistKey] = artistCounts.value(tr.artistKey, 0) + 1;
+        appendTailIdx(idx);
+    }
+
+    // If non-avoided replacement candidates are exhausted on a finite mix (e.g. small library where many
+    // genres were skipped), relax artist cap on non-avoided fallback pools before preserving tail length
+    // with the least-penalized removed tracks so curated mixes never abruptly lose half their queue.
+    if (kind != MixKind::Supermix && newTail.size() < desiredTailSize) {
+        int relaxedCur = 0;
+        const int relaxedCap = qMax(maxPerArtist + 2, desiredTailSize);
+        while (newTail.size() < desiredTailSize) {
+            const QString lastArtist = newTail.isEmpty() ? lastKeptArtist : snap.tracks[newTail.last()].artistKey;
+            int idx = -1;
+            if (!tryPickNext(lowSkipFallbackPool, relaxedCur, snap, usedIds, usedTitleKeys, artistCounts, relaxedCap, lastArtist, &idx))
+                break;
+            appendTailIdx(idx);
+        }
+        for (int idx : removedTailIndices) {
+            if (newTail.size() >= desiredTailSize)
+                break;
+            const TrackRecord &tr = snap.tracks[idx];
+            if (usedIds.contains(tr.id))
+                continue;
+            appendTailIdx(idx);
+        }
     }
 
     enforceNoConsecutiveArtists(newTail, snap, lastKeptArtist);
@@ -1401,6 +1485,16 @@ ContinuationResult generateContinuationBatch(sqlite3 *db, MixKind kind, qint64 n
     const int desiredCount = qMin(batchSize, preferredAvailable);
     QSet<qint64> pickedInWave;
     pickedInWave.reserve(desiredCount);
+    QSet<QString> pickedTitleKeys;
+    pickedTitleKeys.reserve(desiredCount + tailGuard);
+    for (int i = qMax(0, recentCount - tailGuard); i < recentCount; ++i) {
+        const auto it = snap.indexById.constFind(recentQueueTrackIds[i]);
+        if (it != snap.indexById.constEnd()) {
+            const QString idKey = trackIdentityKey(snap.tracks[it.value()]);
+            if (!idKey.isEmpty())
+                pickedTitleKeys.insert(idKey);
+        }
+    }
     QHash<QString, int> waveArtistCounts;
     QVector<int> selectedIndices;
     selectedIndices.reserve(desiredCount);
@@ -1416,6 +1510,9 @@ ContinuationResult generateContinuationBatch(sqlite3 *db, MixKind kind, qint64 n
             const RadioCandidate &cand = pool[p];
             const TrackRecord &tr = snap.tracks[cand.trackIndex];
             if (pickedInWave.contains(tr.id))
+                continue;
+            const QString idKey = trackIdentityKey(tr);
+            if (!idKey.isEmpty() && pickedTitleKeys.contains(idKey))
                 continue;
 
             double eff = cand.baseScore;
@@ -1460,6 +1557,9 @@ ContinuationResult generateContinuationBatch(sqlite3 *db, MixKind kind, qint64 n
         const TrackRecord &chosen = snap.tracks[chosenIdx];
         selectedIndices.append(chosenIdx);
         pickedInWave.insert(chosen.id);
+        const QString chosenIdKey = trackIdentityKey(chosen);
+        if (!chosenIdKey.isEmpty())
+            pickedTitleKeys.insert(chosenIdKey);
         prevIdx = chosenIdx;
         if (!chosen.artistKey.isEmpty()) {
             waveArtistCounts[chosen.artistKey] = waveArtistCounts.value(chosen.artistKey, 0) + 1;

@@ -8,6 +8,7 @@ Dialog {
     objectName: "hideTrackDialog"
     modal: true
     focus: true
+    Overlay.modal: Rectangle { color: Qt.alpha("#000000", theme.light ? 0.34 : 0.60) }
     anchors.centerIn: Overlay.overlay
     width: Math.min(parent ? parent.width - 48 : 560, 560)
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside

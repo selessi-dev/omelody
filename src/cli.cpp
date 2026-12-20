@@ -152,6 +152,7 @@ QString helpText() {
         "  omelody stop                Stop playback\n"
         "  omelody next                Skip to next track\n"
         "  omelody prev                Go to previous track\n"
+        "  omelody favorite            Toggle favorite on current track\n"
         "  omelody status [--json]     Print current playback status\n"
         "  omelody --version           Show version\n"
         "  omelody --help              Show this help\n");

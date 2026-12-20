@@ -1529,7 +1529,8 @@ SearchResults Database::search(const QString &query) const {
             QByteArray("SELECT ") + kTrackColumns
             + " FROM tracks WHERE NOT EXISTS (SELECT 1 FROM library_exclusions e WHERE e.path = tracks.path) AND "
               "(title LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE "
-              "OR album_artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR album_artist_override LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR album LIKE ?1 ESCAPE '\\' COLLATE NOCASE) "
+              "OR album_artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR album_artist_override LIKE ?1 ESCAPE '\\' COLLATE NOCASE "
+              "OR album LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR genre LIKE ?1 ESCAPE '\\' COLLATE NOCASE) "
               "ORDER BY title COLLATE NOCASE LIMIT 80";
         Stmt s(m_db, sql.constData());
         s.bindText(1, needle);
@@ -1544,6 +1545,7 @@ SearchResults Database::search(const QString &query) const {
             + kAlbumTitleExpr + ", " + kAlbumArtistExpr
             + " HAVING MAX(CASE WHEN album LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE "
               "OR album_artist LIKE ?1 ESCAPE '\\' COLLATE NOCASE OR album_artist_override LIKE ?1 ESCAPE '\\' COLLATE NOCASE "
+              "OR genre LIKE ?1 ESCAPE '\\' COLLATE NOCASE "
               "THEN 1 ELSE 0 END) = 1 ORDER BY " + kAlbumTitleExpr + " COLLATE NOCASE LIMIT 24";
         Stmt s(m_db, sql.constData());
         s.bindText(1, needle);

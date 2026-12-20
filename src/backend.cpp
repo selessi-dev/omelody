@@ -2842,13 +2842,16 @@ void Backend::finishListening(bool naturalEnd, bool allowMixAdaptation) {
     if (m_listeningHistoryId <= 0)
         return;
     QString outcome;
+    const double duration = m_audio.durationSeconds();
     if (!naturalEnd) {
         if (m_audio.status() == AudioEngine::Status::Playing
             || m_audio.status() == AudioEngine::Status::Paused
-            || m_audio.status() == AudioEngine::Status::Buffering)
-            outcome = QStringLiteral("skipped");
+            || m_audio.status() == AudioEngine::Status::Buffering) {
+            outcome = qualifiesAsCompleted(m_listenedMs, duration)
+                          ? QStringLiteral("completed")
+                          : QStringLiteral("skipped");
+        }
     } else {
-        const double duration = m_audio.durationSeconds();
         if (qualifiesAsCompleted(m_listenedMs, duration))
             outcome = QStringLiteral("completed");
     }
@@ -3254,11 +3257,32 @@ void Backend::pinMiniPlayerWindow() {
         || !qEnvironmentVariableIsEmpty("OMARCHY_LOOK_SCREENSHOT"))
         return;
     // Wait briefly so Hyprland has mapped the newly shown Wayland surface before dispatching pin.
-    QTimer::singleShot(140, this, [] {
-        QProcess::startDetached(
+    QTimer::singleShot(140, this, [this] {
+        // Omarchy runs Hyprland 0.57+ with Lua dispatchers; fall back to legacy dispatcher syntax if unsupported.
+        auto *proc = new QProcess(this);
+        connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+                [proc](int exitCode, QProcess::ExitStatus status) {
+                    const QString out = QString::fromUtf8(proc->readAllStandardOutput())
+                                        + QString::fromUtf8(proc->readAllStandardError());
+                    proc->deleteLater();
+                    const bool luaFailed = (status != QProcess::NormalExit || exitCode != 0
+                                            || out.contains(QStringLiteral("error"), Qt::CaseInsensitive)
+                                            || out.contains(QStringLiteral("Invalid dispatcher"), Qt::CaseInsensitive));
+                    if (luaFailed) {
+                        QProcess::startDetached(
+                            QStringLiteral("hyprctl"),
+                            {QStringLiteral("--batch"),
+                             QStringLiteral("dispatch setfloating title:^(Omelody Mini)$; dispatch pin title:^(Omelody Mini)$")});
+                    }
+                });
+        connect(proc, &QProcess::errorOccurred, proc, [proc](QProcess::ProcessError) {
+            proc->deleteLater();
+        });
+        proc->start(
             QStringLiteral("hyprctl"),
             {QStringLiteral("--batch"),
-             QStringLiteral("dispatch setfloating title:^(Omelody Mini)$; dispatch pin title:^(Omelody Mini)$")});
+             QStringLiteral("dispatch hl.dsp.window.float({ action = \"on\", window = \"title:^(Omelody Mini)$\" }) ; "
+                            "dispatch hl.dsp.window.pin({ action = \"on\", window = \"title:^(Omelody Mini)$\" })")});
     });
 }
 

@@ -41,32 +41,35 @@ BarWidget {
     return null
   }
 
-  readonly property bool isRunning: omelodyPlayer !== null || previewRunning
-  readonly property bool isPlaying: omelodyPlayer ? !!omelodyPlayer.isPlaying : previewPlaying
-  readonly property string trackTitle: omelodyPlayer ? String(omelodyPlayer.trackTitle || "") : previewTitle
-  readonly property string trackArtist: omelodyPlayer ? String(omelodyPlayer.trackArtist || "") : previewArtist
-  readonly property string trackAlbum: omelodyPlayer ? String(omelodyPlayer.trackAlbum || "") : previewAlbum
-  readonly property string rawArtUrl: omelodyPlayer ? String(omelodyPlayer.trackArtUrl || "") : previewArtUrl
+  readonly property bool previewOverride: previewRunning || previewTitle !== ""
+  readonly property var activePlayer: previewOverride ? null : omelodyPlayer
+
+  readonly property bool isRunning: activePlayer !== null || previewRunning
+  readonly property bool isPlaying: activePlayer ? !!activePlayer.isPlaying : previewPlaying
+  readonly property string trackTitle: activePlayer ? String(activePlayer.trackTitle || "") : previewTitle
+  readonly property string trackArtist: activePlayer ? String(activePlayer.trackArtist || "") : previewArtist
+  readonly property string trackAlbum: activePlayer ? String(activePlayer.trackAlbum || "") : previewAlbum
+  readonly property string rawArtUrl: activePlayer ? String(activePlayer.trackArtUrl || "") : previewArtUrl
   // Only allow local file:// artwork URLs (never remote fetches inside shell).
   readonly property string safeArtUrl: rawArtUrl.indexOf("file://") === 0 ? rawArtUrl : ""
-  readonly property real trackLength: omelodyPlayer ? Math.max(0, Number(omelodyPlayer.length) || 0) : Math.max(0, previewLength)
-  readonly property real displayPosition: omelodyPlayer ? Math.max(0, Math.min(livePosition, trackLength || livePosition)) : Math.max(0, previewPosition)
+  readonly property real trackLength: activePlayer ? Math.max(0, Number(activePlayer.length) || 0) : Math.max(0, previewLength)
+  readonly property real displayPosition: activePlayer ? Math.max(0, Math.min(livePosition, trackLength || livePosition)) : Math.max(0, previewPosition)
   readonly property int maxLabelWidth: Math.max(80, Math.min(360, Number(root.settings && root.settings.maxLabelWidth) || 180))
 
-  readonly property var playerMeta: omelodyPlayer && omelodyPlayer.metadata ? omelodyPlayer.metadata : null
+  readonly property var playerMeta: activePlayer && activePlayer.metadata ? activePlayer.metadata : null
   readonly property bool isFavorite: playerMeta && playerMeta["omelody:favorite"] !== undefined
                                      ? Boolean(playerMeta["omelody:favorite"])
                                      : previewFavorite
-  readonly property bool canFavorite: omelodyPlayer
+  readonly property bool canFavorite: activePlayer
                                       ? (playerMeta && playerMeta["omelody:inLibrary"] !== undefined
                                          ? Boolean(playerMeta["omelody:inLibrary"])
                                          : trackTitle !== "")
                                       : previewRunning
-  readonly property bool isShuffle: omelodyPlayer ? Boolean(omelodyPlayer.shuffle) : previewShuffle
+  readonly property bool isShuffle: activePlayer ? Boolean(activePlayer.shuffle) : previewShuffle
   readonly property string repeatMode: {
-    if (!omelodyPlayer) return previewRepeatMode
-    if (omelodyPlayer.loopState === MprisLoopState.Track) return "one"
-    if (omelodyPlayer.loopState === MprisLoopState.Playlist) return "all"
+    if (!activePlayer) return previewRepeatMode
+    if (activePlayer.loopState === MprisLoopState.Track) return "one"
+    if (activePlayer.loopState === MprisLoopState.Playlist) return "all"
     return "off"
   }
 

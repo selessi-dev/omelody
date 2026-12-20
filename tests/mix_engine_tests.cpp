@@ -531,6 +531,52 @@ void benchmark10kTracks200kPlays() {
     sqlite3_close(rdb);
 }
 
+void testFiniteTailPreservationTopicConsistencyAndDeduplication() {
+    sqlite3 *db = createMemoryMixDb();
+    // 28 tracks across 2 genres + 2 duplicate (title, artist) files.
+    for (int i = 1; i <= 14; ++i) {
+        insertTrack(db, i, QStringLiteral("SynthArtist %1").arg((i % 7) + 1), "Synthwave", 2020, 4, kNow - kDay);
+        insertHistory(db, i, kNow - kDay, 180000, "completed");
+    }
+    for (int i = 15; i <= 28; ++i) {
+        insertTrack(db, i, QStringLiteral("JazzArtist %1").arg(((i - 15) % 7) + 1), "Jazz", 2018, 4, kNow - kDay);
+        insertHistory(db, i, kNow - kDay, 180000, "completed");
+    }
+    // Insert an unhidden duplicate copy of Track 1 (same title "Track 1" and artist "SynthArtist 2").
+    execSql(db, "INSERT INTO tracks(id, path, title, artist, genre, year, play_count, last_played_at) "
+                "VALUES(29, '/music/dup_1.flac', 'Track 1', 'SynthArtist 2', 'Synthwave', 2020, 10, 1759913600);");
+    insertHistory(db, 29, kNow - kDay, 180000, "completed");
+    insertFavorite(db, 1);
+    insertFavorite(db, 29);
+
+    QString err;
+    // 1. Supermix must not include both duplicate copies (id 1 and id 29) in the same mix.
+    const auto sm = MixEngine::generateMix(db, MixEngine::MixKind::Supermix, kNow, 42, {}, 25, &err);
+    assert(err.isEmpty() && sm.eligible);
+    assert(!(sm.trackIds.contains(1) && sm.trackIds.contains(29)));
+
+    // 2. Finite Replay Mix tail adaptation must preserve queue length and never pair an avoided genre with an artist name.
+    const auto replay = MixEngine::generateMix(db, MixEngine::MixKind::Replay, kNow, 77, {}, 20, &err);
+    assert(err.isEmpty() && replay.eligible && replay.trackIds.size() == 20);
+    QVector<qint64> kept = {replay.trackIds[0], replay.trackIds[1]};
+    QVector<qint64> tail = replay.trackIds.mid(2);
+
+    MixEngine::SessionFeedback heavySkips;
+    heavySkips.skippedTrackIds.insert(replay.trackIds[0]);
+    heavySkips.skippedTrackIds.insert(replay.trackIds[1]);
+    heavySkips.genreSkips["Synthwave"] = 2; // avoided
+    heavySkips.genreSkips["Jazz"] = 1;      // 1 skip -> no zero-skip genres left!
+
+    const auto adapted = MixEngine::adaptQueueTail(db, MixEngine::MixKind::Replay, kNow, 77, kept, tail, heavySkips, &err);
+    assert(err.isEmpty() && adapted.adapted);
+    assert(adapted.newTailTrackIds.size() == tail.size());
+    assert(adapted.avoidedTopic == "Synthwave");
+    // Must not fall back to an artist name like "JazzArtist 1" when avoiding a genre.
+    assert(adapted.preferredTopic.isEmpty());
+
+    sqlite3_close(db);
+}
+
 } // namespace
 
 int main() {
@@ -538,6 +584,7 @@ int main() {
     testExclusionsAndNullOutcomes();
     testArtistDiversityAndNoConsecutiveSameArtist();
     testSkipAwareGenreAndUntaggedArtistSteering();
+    testFiniteTailPreservationTopicConsistencyAndDeduplication();
     testErrorHandling();
     benchmark10kTracks200kPlays();
     return 0;

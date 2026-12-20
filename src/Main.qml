@@ -72,7 +72,27 @@ ApplicationWindow {
                        start.b + (target.b - start.b) * hi, 1.0)
     }
 
-    readonly property color appAccent: backend.customAccent !== "" ? backend.customAccent : theme.accent
+    function ensureAaAccent(baseAccent, bg) {
+        const start = Qt.color(baseAccent)
+        if (!appLight || contrastRatio(start, bg) >= 4.6)
+            return start
+        let lo = 0.0
+        let hi = 1.0
+        for (let i = 0; i < 14; ++i) {
+            const mid = (lo + hi) * 0.5
+            const scale = 1.0 - mid * 0.72
+            const cand = Qt.rgba(start.r * scale, start.g * scale, start.b * scale, 1.0)
+            if (contrastRatio(cand, bg) >= 4.6)
+                hi = mid
+            else
+                lo = mid
+        }
+        const finalScale = 1.0 - hi * 0.72
+        return Qt.rgba(start.r * finalScale, start.g * finalScale, start.b * finalScale, 1.0)
+    }
+
+    readonly property color rawAccent: backend.customAccent !== "" ? backend.customAccent : theme.accent
+    readonly property color appAccent: ensureAaAccent(rawAccent, appBackground)
     readonly property color appAccentForeground: {
         const lum = relativeLuminance(appAccent)
         return (lum + 0.05) / 0.05 >= 1.05 / (lum + 0.05) ? "#111111" : "#ffffff"
@@ -172,8 +192,6 @@ ApplicationWindow {
                                              && !win.nowPlayingOpen
                                              && !win.visualizerOpen
                                              && !win.fullscreenVisualizer
-                                             && !win.settingsOpen
-                                             && !win.statsOpen
     property real pendingPlaylistTrackId: 0
     property var pendingPlaylistTrackIds: []
     property real renamePlaylistId: 0
@@ -573,7 +591,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                             Layout.leftMargin: win.sidebarCollapsed ? 0 : 6
-                            Layout.bottomMargin: 18
+                            Layout.bottomMargin: win.height < 640 ? 10 : 18
                             spacing: win.sidebarCollapsed ? 0 : 10
 
                             Rectangle {
@@ -647,7 +665,7 @@ ApplicationWindow {
 
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
-                                Layout.preferredHeight: 36
+                                Layout.preferredHeight: win.height < 640 ? 32 : 36
                                 radius: 8
                                 border.width: activeFocus ? 1 : 0
                                 border.color: win.appAccent
@@ -747,216 +765,229 @@ ApplicationWindow {
                             }
                         }
 
-                        // 1-Click Sidebar Playlists (also drag-and-drop targets for tracks!)
-                        Label {
-                            visible: !win.sidebarCollapsed && backend.playlistsModel.count > 0
-                            text: qsTr("PLAYLISTS")
-                            font.pixelSize: 10
-                            font.bold: true
-                            font.letterSpacing: 1.2
-                            color: win.mutedColor
-                            Layout.leftMargin: 10
-                            Layout.topMargin: 14
-                            Layout.bottomMargin: 2
-                        }
-
-                        ListView {
-                            id: sidebarPlaylistsList
-                            visible: !win.sidebarCollapsed && backend.playlistsModel.count > 0
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: Math.min(168, count * 32)
-                            clip: true
-                            boundsBehavior: Flickable.StopAtBounds
-                            model: backend.playlistsModel
-                            spacing: 2
-
-                            SmoothWheelScroll {
-                                flickable: sidebarPlaylistsList
-                                stepSize: 150
-                                duration: 155
-                                reducedMotion: backend.reducedMotion
-                            }
-
-                            delegate: Rectangle {
-                                id: sidePlRow
-                                required property var playlistId
-                                required property string name
-                                required property int trackCount
-
-                                readonly property bool isActive: win.currentView === 4 && !win.visualizerOpen && !win.lyricsOpen
-                                                                 && !win.settingsOpen && backend.selectedPlaylistId === playlistId
-
-                                width: ListView.view.width
-                                height: 30
-                                radius: 7
-                                color: sidePlDrop.containsDrag
-                                       ? Qt.alpha(win.appAccent, 0.24)
-                                       : (isActive ? Qt.alpha(win.appAccent, 0.14)
-                                                   : (sidePlHover.hovered ? Qt.alpha(win.selectionColor, 0.48) : "transparent"))
-                                border.width: sidePlDrop.containsDrag ? 1 : 0
-                                border.color: sidePlDrop.containsDrag ? win.appAccent : "transparent"
-
-                                Behavior on color { ColorAnimation { duration: backend.reducedMotion ? 0 : 120 } }
-
-                                HoverHandler { id: sidePlHover }
-
-                                DropArea {
-                                    id: sidePlDrop
-                                    anchors.fill: parent
-                                    keys: ["tracks", "playlist-track"]
-                                    onDropped: function(drop) {
-                                        if (drop.source && drop.source.dragTrackIds && drop.source.dragTrackIds.length > 0)
-                                            backend.addTracksToPlaylist(sidePlRow.playlistId, drop.source.dragTrackIds)
-                                        drop.accept()
-                                    }
-                                }
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: win.openSidebarPlaylist(sidePlRow.playlistId)
-                                }
-
-                                RowLayout {
-                                    anchors.fill: parent
-                                    anchors.leftMargin: 10
-                                    anchors.rightMargin: 8
-                                    spacing: 8
-
-                                    Icon {
-                                        name: "playlist"
-                                        size: 13
-                                        color: sidePlDrop.containsDrag || sidePlRow.isActive ? win.appAccent : win.mutedColor
-                                    }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        text: sidePlRow.name
-                                        font.pixelSize: 12
-                                        font.bold: sidePlRow.isActive || sidePlDrop.containsDrag
-                                        color: sidePlRow.isActive || sidePlDrop.containsDrag ? win.appForeground : Qt.alpha(win.appForeground, 0.82)
-                                        elide: Text.ElideRight
-                                    }
-                                    Label {
-                                        text: String(sidePlRow.trackCount)
-                                        font.pixelSize: 10
-                                        color: win.mutedColor
-                                    }
-                                }
-                            }
-                        }
-
-                        // Music library folders list (1-click filters All songs to that folder)
-                        Label {
-                            visible: !win.sidebarCollapsed && backend.sourcesModel.count > 0
-                            text: qsTr("FOLDERS")
-                            font.pixelSize: 10
-                            font.bold: true
-                            font.letterSpacing: 1.2
-                            color: win.mutedColor
-                            Layout.leftMargin: 10
-                            Layout.topMargin: 14
-                            Layout.bottomMargin: 2
-                        }
-
-                        ListView {
-                            id: sidebarSourcesList
-                            visible: !win.sidebarCollapsed && backend.sourcesModel.count > 0
+                        // Scrollable middle section for Playlists & Folders so the footer stays pinned even at 780x560
+                        Flickable {
+                            id: sidebarMiddleFlickable
+                            visible: !win.sidebarCollapsed
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            Layout.maximumHeight: 140
+                            Layout.minimumHeight: 0
+                            contentWidth: width
+                            contentHeight: sidebarMiddleCol.implicitHeight
                             clip: true
                             boundsBehavior: Flickable.StopAtBounds
-                            model: backend.sourcesModel
-                            spacing: 2
 
                             SmoothWheelScroll {
-                                flickable: sidebarSourcesList
+                                flickable: sidebarMiddleFlickable
                                 stepSize: 150
                                 duration: 155
                                 reducedMotion: backend.reducedMotion
                             }
-                            delegate: Rectangle {
-                                id: srcRow
-                                required property var sourceId
-                                required property string name
-                                required property string path
-                                required property int trackCount
 
-                                readonly property bool folderActive: backend.activeSourceId === sourceId
+                            ColumnLayout {
+                                id: sidebarMiddleCol
+                                width: sidebarMiddleFlickable.width
+                                spacing: 2
 
-                                width: ListView.view.width
-                                height: 36
-                                radius: 7
-                                color: folderActive ? Qt.alpha(win.appAccent, 0.14)
-                                                    : (srcHover.hovered ? Qt.alpha(win.selectionColor, 0.45) : "transparent")
-                                Behavior on color { ColorAnimation { duration: backend.reducedMotion ? 0 : 120 } }
+                                // 1-Click Sidebar Playlists (also drag-and-drop targets for tracks!)
+                                Label {
+                                    visible: backend.playlistsModel.count > 0
+                                    text: qsTr("PLAYLISTS")
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                    font.letterSpacing: 1.2
+                                    color: win.mutedColor
+                                    Layout.leftMargin: 10
+                                    Layout.topMargin: 12
+                                    Layout.bottomMargin: 2
+                                }
 
-                                HoverHandler { id: srcHover }
+                                ListView {
+                                    id: sidebarPlaylistsList
+                                    visible: backend.playlistsModel.count > 0
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: count > 0 ? count * 32 - 2 : 0
+                                    interactive: false
+                                    clip: true
+                                    model: backend.playlistsModel
+                                    spacing: 2
 
-                                RowLayout {
-                                    anchors.fill: parent
-                                    anchors.leftMargin: 10
-                                    anchors.rightMargin: 4
-                                    spacing: 4
+                                    delegate: Rectangle {
+                                        id: sidePlRow
+                                        required property var playlistId
+                                        required property string name
+                                        required property int trackCount
 
-                                    Item {
-                                        Layout.fillWidth: true
-                                        Layout.fillHeight: true
+                                        readonly property bool isActive: win.currentView === 4 && !win.visualizerOpen && !win.lyricsOpen
+                                                                         && !win.settingsOpen && backend.selectedPlaylistId === playlistId
+
+                                        width: ListView.view.width
+                                        height: 30
+                                        radius: 7
+                                        color: sidePlDrop.containsDrag
+                                               ? Qt.alpha(win.appAccent, 0.24)
+                                               : (isActive ? Qt.alpha(win.appAccent, 0.14)
+                                                           : (sidePlHover.hovered ? Qt.alpha(win.selectionColor, 0.48) : "transparent"))
+                                        border.width: sidePlDrop.containsDrag ? 1 : 0
+                                        border.color: sidePlDrop.containsDrag ? win.appAccent : "transparent"
+
+                                        Behavior on color { ColorAnimation { duration: backend.reducedMotion ? 0 : 120 } }
+
+                                        HoverHandler { id: sidePlHover }
+
+                                        DropArea {
+                                            id: sidePlDrop
+                                            anchors.fill: parent
+                                            keys: ["tracks", "playlist-track"]
+                                            onDropped: function(drop) {
+                                                if (drop.source && drop.source.dragTrackIds && drop.source.dragTrackIds.length > 0)
+                                                    backend.addTracksToPlaylist(sidePlRow.playlistId, drop.source.dragTrackIds)
+                                                drop.accept()
+                                            }
+                                        }
 
                                         MouseArea {
                                             anchors.fill: parent
                                             cursorShape: Qt.PointingHandCursor
-                                            onClicked: {
-                                                backend.openSourceFolder(srcRow.sourceId)
-                                                win.selectView(0)
-                                            }
+                                            onClicked: win.openSidebarPlaylist(sidePlRow.playlistId)
                                         }
 
-                                        ColumnLayout {
+                                        RowLayout {
                                             anchors.fill: parent
-                                            spacing: 0
+                                            anchors.leftMargin: 10
+                                            anchors.rightMargin: 8
+                                            spacing: 8
 
-                                            Label {
-                                                Layout.fillWidth: true
-                                                text: srcRow.name
-                                                font.pixelSize: 12
-                                                font.bold: srcRow.folderActive
-                                                color: srcRow.folderActive ? win.appAccent : win.appForeground
-                                                elide: Text.ElideRight
+                                            Icon {
+                                                name: "playlist"
+                                                size: 13
+                                                color: sidePlDrop.containsDrag || sidePlRow.isActive ? win.appAccent : win.mutedColor
                                             }
                                             Label {
                                                 Layout.fillWidth: true
-                                                text: qsTr("%Ln tracks", "", srcRow.trackCount)
+                                                text: sidePlRow.name
+                                                font.pixelSize: 12
+                                                font.bold: sidePlRow.isActive || sidePlDrop.containsDrag
+                                                color: sidePlRow.isActive || sidePlDrop.containsDrag ? win.appForeground : Qt.alpha(win.appForeground, 0.82)
+                                                elide: Text.ElideRight
+                                            }
+                                            Label {
+                                                text: String(sidePlRow.trackCount)
                                                 font.pixelSize: 10
                                                 color: win.mutedColor
-                                                elide: Text.ElideRight
                                             }
                                         }
                                     }
+                                }
 
-                                    SleekIconButton {
-                                        id: srcRescanBtn
-                                        Layout.preferredWidth: 26
-                                        Layout.preferredHeight: 26
-                                        iconName: "refresh"
-                                        iconSize: 13
-                                        tooltipText: qsTr("Rescan folder")
-                                        accentColor: win.appAccent
-                                        foregroundColor: win.appAccent
-                                        mutedColor: win.mutedColor
-                                        reducedMotion: backend.reducedMotion
-                                        onClicked: backend.rescanSource(srcRow.sourceId)
+                                // Music library folders list (1-click filters All songs to that folder)
+                                Label {
+                                    visible: backend.sourcesModel.count > 0
+                                    text: qsTr("FOLDERS")
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                    font.letterSpacing: 1.2
+                                    color: win.mutedColor
+                                    Layout.leftMargin: 10
+                                    Layout.topMargin: 12
+                                    Layout.bottomMargin: 2
+                                }
+
+                                ListView {
+                                    id: sidebarSourcesList
+                                    visible: backend.sourcesModel.count > 0
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: count > 0 ? count * 38 - 2 : 0
+                                    interactive: false
+                                    clip: true
+                                    model: backend.sourcesModel
+                                    spacing: 2
+
+                                    delegate: Rectangle {
+                                        id: srcRow
+                                        required property var sourceId
+                                        required property string name
+                                        required property string path
+                                        required property int trackCount
+
+                                        readonly property bool folderActive: backend.activeSourceId === sourceId
+
+                                        width: ListView.view.width
+                                        height: 36
+                                        radius: 7
+                                        color: folderActive ? Qt.alpha(win.appAccent, 0.14)
+                                                            : (srcHover.hovered ? Qt.alpha(win.selectionColor, 0.45) : "transparent")
+                                        Behavior on color { ColorAnimation { duration: backend.reducedMotion ? 0 : 120 } }
+
+                                        HoverHandler { id: srcHover }
+
+                                        RowLayout {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 10
+                                            anchors.rightMargin: 4
+                                            spacing: 4
+
+                                            Item {
+                                                Layout.fillWidth: true
+                                                Layout.fillHeight: true
+
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: {
+                                                        backend.openSourceFolder(srcRow.sourceId)
+                                                        win.selectView(0)
+                                                    }
+                                                }
+
+                                                ColumnLayout {
+                                                    anchors.fill: parent
+                                                    spacing: 0
+
+                                                    Label {
+                                                        Layout.fillWidth: true
+                                                        text: srcRow.name
+                                                        font.pixelSize: 12
+                                                        font.bold: srcRow.folderActive
+                                                        color: srcRow.folderActive ? win.appAccent : win.appForeground
+                                                        elide: Text.ElideRight
+                                                    }
+                                                    Label {
+                                                        Layout.fillWidth: true
+                                                        text: qsTr("%Ln tracks", "", srcRow.trackCount)
+                                                        font.pixelSize: 10
+                                                        color: win.mutedColor
+                                                        elide: Text.ElideRight
+                                                    }
+                                                }
+                                            }
+
+                                            SleekIconButton {
+                                                id: srcRescanBtn
+                                                Layout.preferredWidth: 26
+                                                Layout.preferredHeight: 26
+                                                iconName: "refresh"
+                                                iconSize: 13
+                                                tooltipText: qsTr("Rescan folder")
+                                                accentColor: win.appAccent
+                                                foregroundColor: win.appAccent
+                                                mutedColor: win.mutedColor
+                                                reducedMotion: backend.reducedMotion
+                                                onClicked: backend.rescanSource(srcRow.sourceId)
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        Item { Layout.fillHeight: true }
+                        Item { visible: win.sidebarCollapsed; Layout.fillHeight: true }
 
                         GridLayout {
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
-                            columns: win.sidebarCollapsed ? 1 : 3
+                            Layout.topMargin: 6
+                            columns: win.sidebarCollapsed ? 1 : (win.sidebarWidth < 196 ? 2 : 3)
                             columnSpacing: 6
                             rowSpacing: 6
 
@@ -964,6 +995,7 @@ ApplicationWindow {
                                 id: addFolderSidebarBtn
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
+                                Layout.columnSpan: (!win.sidebarCollapsed && win.sidebarWidth < 196) ? 2 : 1
                                 variant: "subtle"
                                 iconName: "folder-plus"
                                 iconSize: 14
@@ -986,7 +1018,7 @@ ApplicationWindow {
                             SleekButton {
                                 id: statsFooterBtn
                                 objectName: "statsBtn"
-                                Layout.fillWidth: win.sidebarCollapsed
+                                Layout.fillWidth: win.sidebarCollapsed || win.sidebarWidth < 196
                                 Layout.minimumWidth: 0
                                 variant: "subtle"
                                 active: win.statsOpen
@@ -1008,7 +1040,7 @@ ApplicationWindow {
                             SleekButton {
                                 id: settingsFooterBtn
                                 objectName: "settingsBtn"
-                                Layout.fillWidth: win.sidebarCollapsed
+                                Layout.fillWidth: win.sidebarCollapsed || win.sidebarWidth < 196
                                 Layout.minimumWidth: 0
                                 variant: "subtle"
                                 active: win.settingsOpen
@@ -1181,8 +1213,7 @@ ApplicationWindow {
                                         objectName: "searchField"
                                         Layout.fillWidth: true
                                         Layout.fillHeight: true
-                                        placeholderText: qsTr("Search songs, albums, artists")
-                                        placeholderTextColor: win.mutedColor
+                                        Accessible.name: qsTr("Search songs, albums, artists")
                                         color: win.appForeground
                                         font.pixelSize: 13
                                         text: backend.searchQuery
@@ -1193,6 +1224,17 @@ ApplicationWindow {
                                         topPadding: 0
                                         bottomPadding: 0
                                         onTextEdited: backend.setSearchQuery(text)
+
+                                        Label {
+                                            anchors.left: parent.left
+                                            anchors.right: parent.right
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            visible: searchField.text.length === 0 && !searchField.preeditText
+                                            text: qsTr("Search songs, albums, artists")
+                                            color: win.mutedColor
+                                            font.pixelSize: 13
+                                            elide: Text.ElideRight
+                                        }
                                     }
 
                                     SleekIconButton {
@@ -1425,6 +1467,7 @@ ApplicationWindow {
                             // Page 1: Search results
                             Item {
                                 ColumnLayout {
+                                    id: searchResultsCol
                                     anchors.fill: parent
                                     anchors.margins: 20
                                     spacing: 12
@@ -1444,6 +1487,7 @@ ApplicationWindow {
                                         ColumnLayout {
                                             visible: backend.searchAlbumsModel.count > 0
                                             Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
                                             spacing: 6
 
                                             Label {
@@ -1532,7 +1576,11 @@ ApplicationWindow {
 
                                         ColumnLayout {
                                             visible: backend.searchArtistsModel.count > 0
-                                            Layout.preferredWidth: Math.min(280, parent.width * 0.35)
+                                            Layout.fillWidth: backend.searchAlbumsModel.count === 0
+                                            Layout.minimumWidth: 0
+                                            Layout.preferredWidth: backend.searchAlbumsModel.count > 0
+                                                                   ? Math.min(280, Math.round(searchResultsCol.width * 0.35))
+                                                                   : 280
                                             spacing: 6
 
                                             Label {
@@ -5265,11 +5313,13 @@ ApplicationWindow {
                                 }
                             }
 
-                            Label {
+                            Icon {
                                 visible: backend.hasCurrentTrack
-                                text: win.nowPlayingOpen ? "▾" : "▴"
-                                font.pixelSize: 13
+                                name: win.nowPlayingOpen ? "chevron-down" : "chevron-up"
+                                size: 15
+                                strokeWidth: 2.0
                                 color: win.nowPlayingOpen || npBarHover.hovered ? win.appAccent : win.mutedColor
+                                Layout.alignment: Qt.AlignVCenter
                                 Layout.rightMargin: 2
                             }
                         }
@@ -5642,6 +5692,7 @@ ApplicationWindow {
         anchors.centerIn: Overlay.overlay
         modal: true
         focus: true
+        Overlay.modal: Rectangle { color: Qt.alpha("#000000", win.appLight ? 0.34 : 0.60) }
         padding: 18
         background: Rectangle {
             color: win.appBackground
@@ -5751,6 +5802,7 @@ ApplicationWindow {
         objectName: "importFailuresDialog"
         anchors.centerIn: Overlay.overlay
         modal: true
+        Overlay.modal: Rectangle { color: Qt.alpha("#000000", win.appLight ? 0.34 : 0.60) }
         padding: 24
         background: Rectangle {
             color: win.appBackground
@@ -5799,6 +5851,7 @@ ApplicationWindow {
         objectName: "youtubeImportDialog"
         anchors.centerIn: Overlay.overlay
         modal: true
+        Overlay.modal: Rectangle { color: Qt.alpha("#000000", win.appLight ? 0.34 : 0.60) }
         padding: 24
         Material.roundedScale: theme.radius
         background: Rectangle {
@@ -5993,6 +6046,7 @@ ApplicationWindow {
         objectName: "newPlaylistDialog"
         anchors.centerIn: Overlay.overlay
         modal: true
+        Overlay.modal: Rectangle { color: Qt.alpha("#000000", win.appLight ? 0.34 : 0.60) }
         title: qsTr("New playlist")
         Material.roundedScale: theme.radius
         background: Rectangle {
@@ -6035,6 +6089,7 @@ ApplicationWindow {
         id: renamePlaylistDialog
         anchors.centerIn: Overlay.overlay
         modal: true
+        Overlay.modal: Rectangle { color: Qt.alpha("#000000", win.appLight ? 0.34 : 0.60) }
         title: qsTr("Rename playlist")
         Material.roundedScale: theme.radius
         background: Rectangle {
@@ -6075,6 +6130,7 @@ ApplicationWindow {
         width: Math.min(680, win.width - 32)
         modal: true
         focus: true
+        Overlay.modal: Rectangle { color: Qt.alpha("#000000", win.appLight ? 0.34 : 0.60) }
         title: qsTr("Find split albums")
         closePolicy: Popup.CloseOnEscape
         property string reviewError: ""
@@ -6234,6 +6290,7 @@ ApplicationWindow {
         width: Math.min(680, win.width - 32)
         modal: true
         focus: true
+        Overlay.modal: Rectangle { color: Qt.alpha("#000000", win.appLight ? 0.34 : 0.60) }
         title: suggestionIndex >= 0 ? qsTr("Review album grouping") : qsTr("Library album artist grouping")
         closePolicy: groupingDialog.suggestionIndex >= 0 && backend.albumGroupingApprovalState === "running"
                      ? Popup.NoAutoClose : Popup.CloseOnEscape
@@ -6864,6 +6921,7 @@ ApplicationWindow {
         anchors.centerIn: Overlay.overlay
         modal: true
         focus: true
+        Overlay.modal: Rectangle { color: Qt.alpha("#000000", win.appLight ? 0.34 : 0.60) }
         padding: 20
         background: Rectangle {
             color: win.appBackground
@@ -6897,6 +6955,7 @@ ApplicationWindow {
         anchors.centerIn: Overlay.overlay
         modal: true
         focus: true
+        Overlay.modal: Rectangle { color: Qt.alpha("#000000", win.appLight ? 0.34 : 0.60) }
         padding: 24
         background: Rectangle {
             color: win.appBackground
@@ -6942,15 +7001,27 @@ ApplicationWindow {
                     required property var modelData
                     spacing: 24
 
-                    Label {
-                        Layout.preferredWidth: 96
-                        text: modelData.keys
-                        color: win.appAccent
-                        font.bold: true
+                    Rectangle {
+                        Layout.preferredWidth: 102
+                        Layout.preferredHeight: 24
+                        radius: 6
+                        color: Qt.alpha(win.appAccent, win.appLight ? 0.12 : 0.14)
+                        border.width: 1
+                        border.color: Qt.alpha(win.appAccent, 0.28)
+
+                        Label {
+                            anchors.centerIn: parent
+                            text: modelData.keys
+                            color: win.appAccent
+                            font.pixelSize: 12
+                            font.bold: true
+                            verticalAlignment: Text.AlignVCenter
+                        }
                     }
                     Label {
                         text: modelData.action
                         color: win.appForeground
+                        Layout.alignment: Qt.AlignVCenter
                     }
                 }
             }

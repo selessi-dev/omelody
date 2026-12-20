@@ -8,6 +8,7 @@ Dialog {
     objectName: "hiddenTracksDialog"
     modal: true
     focus: true
+    Overlay.modal: Rectangle { color: Qt.alpha("#000000", (dialog.panelColor.r * 0.299 + dialog.panelColor.g * 0.587 + dialog.panelColor.b * 0.114) > 0.5 ? 0.34 : 0.60) }
     anchors.centerIn: Overlay.overlay
     width: Math.min(parent ? parent.width - 48 : 680, 680)
     height: Math.min(parent ? parent.height - 64 : 560, 560)
