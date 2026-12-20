@@ -28,6 +28,8 @@ Dialog {
     property string confirmGroupTitle: ""
     property var confirmKeepTrack: null
     property var confirmHideTracks: []
+    property bool confirmMoveToTrash: false
+    property var confirmFailures: []
 
     function openReview() {
         confirmingHide = false
@@ -67,6 +69,8 @@ Dialog {
         confirmGroupTitle = group.title || qsTr("Untitled")
         confirmKeepTrack = kept
         confirmHideTracks = toHide
+        confirmMoveToTrash = false
+        confirmFailures = []
         confirmingHide = true
     }
 
@@ -215,11 +219,38 @@ Dialog {
                 Layout.fillWidth: true
             }
 
+            CheckBox {
+                objectName: "duplicateMoveToTrashCheckBox"
+                checked: dialog.confirmMoveToTrash
+                text: qsTr("Also move audio files to Trash")
+                Accessible.name: text
+                onToggled: dialog.confirmMoveToTrash = checked
+            }
+
             Label {
-                text: qsTr("Your audio files will not be modified, moved, or deleted. Existing playlists, Favorites, queue entries, and listening history are preserved.")
+                text: dialog.confirmMoveToTrash
+                      ? qsTr("Selected audio files will be moved to your desktop Trash (reversible, never permanently deleted). If a file cannot be moved to Trash, that track stays in your library and is reported below.")
+                      : qsTr("Your audio files will not be modified, moved, or deleted. Existing playlists, Favorites, queue entries, and listening history are preserved.")
                 font.pixelSize: 12
-                color: dialog.mutedColor
+                color: dialog.confirmMoveToTrash ? dialog.appAccent : dialog.mutedColor
                 wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+            }
+
+            Label {
+                objectName: "duplicateTrashFailuresLabel"
+                visible: dialog.confirmFailures.length > 0
+                text: {
+                    const lines = []
+                    for (let i = 0; i < dialog.confirmFailures.length; ++i) {
+                        const f = dialog.confirmFailures[i]
+                        lines.push((f.path || f.title || "") + " — " + (f.error || ""))
+                    }
+                    return lines.join("\n")
+                }
+                font.pixelSize: 11
+                color: dialog.appAccent
+                wrapMode: Text.WrapAnywhere
                 Layout.fillWidth: true
             }
 
@@ -305,15 +336,24 @@ Dialog {
                     objectName: "duplicateHideConfirmButton"
                     highlighted: true
                     enabled: dialog.confirmHideTracks.length > 0 && !backend.exclusionsBusy
-                    text: qsTr("Hide %Ln copies from library", "", dialog.confirmHideTracks.length)
+                    text: dialog.confirmMoveToTrash
+                          ? qsTr("Move %Ln files to Trash & hide", "", dialog.confirmHideTracks.length)
+                          : qsTr("Hide %Ln copies from library", "", dialog.confirmHideTracks.length)
                     onClicked: {
                         const ids = []
                         for (let i = 0; i < dialog.confirmHideTracks.length; ++i)
                             ids.push(dialog.confirmHideTracks[i].trackId)
-                        if (backend.hideTracksFromLibrary(ids)) {
+                        const result = backend.removeTracksFromLibrary(ids, dialog.confirmMoveToTrash)
+                        if (result && result.ok) {
                             dialog.confirmingHide = false
+                            dialog.confirmMoveToTrash = false
+                            dialog.confirmFailures = []
                             dialog.keepSelection = ({})
                             backend.loadDuplicateReview()
+                        } else if (result) {
+                            dialog.confirmFailures = result.failures || []
+                            if (result.succeededCount > 0)
+                                backend.loadDuplicateReview()
                         }
                     }
                 }

@@ -329,6 +329,7 @@ public:
     Q_INVOKABLE QVariantMap hideTracksPreview(const QVariantList &trackIds) const;
     Q_INVOKABLE bool hideTrackFromLibrary(qint64 trackId);
     Q_INVOKABLE bool hideTracksFromLibrary(const QVariantList &trackIds);
+    Q_INVOKABLE QVariantMap removeTracksFromLibrary(const QVariantList &trackIds, bool moveToTrash = false);
     Q_INVOKABLE bool restoreHiddenTrack(qint64 trackId);
     Q_INVOKABLE void refreshHiddenTracks();
     Q_INVOKABLE bool isTrackHidden(qint64 trackId) const { return m_hiddenIds.contains(trackId); }

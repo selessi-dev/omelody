@@ -1265,6 +1265,162 @@ bool Backend::hideTracksFromLibrary(const QVariantList &trackIds) {
     return true;
 }
 
+QVariantMap Backend::removeTracksFromLibrary(const QVariantList &trackIds, bool moveToTrash) {
+    QVariantMap report;
+    report.insert(QStringLiteral("ok"), false);
+    report.insert(QStringLiteral("succeededCount"), 0);
+    report.insert(QStringLiteral("failedCount"), 0);
+    report.insert(QStringLiteral("movedToTrash"), moveToTrash);
+    report.insert(QStringLiteral("failures"), QVariantList{});
+
+    const QString busyReason = exclusionsBusyReason();
+    if (!busyReason.isEmpty()) {
+        setError(busyReason);
+        report.insert(QStringLiteral("error"), busyReason);
+        return report;
+    }
+    if (trackIds.isEmpty() || trackIds.size() > 500) {
+        const QString msg = tr("Select between 1 and 500 tracks.");
+        setError(msg);
+        report.insert(QStringLiteral("error"), msg);
+        return report;
+    }
+    QVector<qint64> ids;
+    ids.reserve(trackIds.size());
+    QSet<qint64> seen;
+    for (const QVariant &value : trackIds) {
+        bool ok = false;
+        const qint64 id = value.toLongLong(&ok);
+        bool numberOk = false;
+        const double number = value.toDouble(&numberOk);
+        if (!ok || !numberOk || id <= 0 || number != static_cast<double>(id)
+            || number > 9007199254740991.0 || seen.contains(id)) {
+            const QString msg = tr("The selection contains invalid or duplicate tracks.");
+            setError(msg);
+            report.insert(QStringLiteral("error"), msg);
+            return report;
+        }
+        seen.insert(id);
+        ids.append(id);
+    }
+
+    if (!moveToTrash) {
+        QString err;
+        if (!m_database.excludeTracks(ids, &err)) {
+            setError(err);
+            report.insert(QStringLiteral("error"), err);
+            return report;
+        }
+        if (!m_selectedAlbumTitle.isEmpty() && m_database.albumTracks(m_selectedAlbumTitle, m_selectedAlbumArtist).isEmpty())
+            closeAlbum();
+        if (!m_selectedArtistName.isEmpty() && m_database.artistTracks(m_selectedArtistName).isEmpty()
+            && m_database.artistAlbums(m_selectedArtistName).isEmpty())
+            closeArtist();
+        reloadLibrary();
+        clearError();
+        setStatus(ids.size() == 1 ? tr("Track hidden from library.")
+                                  : tr("Hidden %Ln tracks from library.", "", static_cast<int>(ids.size())));
+        report.insert(QStringLiteral("ok"), true);
+        report.insert(QStringLiteral("succeededCount"), static_cast<int>(ids.size()));
+        return report;
+    }
+
+    // Opt-in reversible Desktop Trash flow: never permanently delete, never
+    // follow symlinks, and never silently hide a track whose Trash move failed.
+    QVector<qint64> succeededIds;
+    QVariantList failures;
+    for (qint64 id : ids) {
+        bool found = false;
+        const Track track = m_database.trackById(id, &found);
+        if (!found) {
+            failures.append(QVariantMap{
+                {QStringLiteral("trackId"), id},
+                {QStringLiteral("title"), QString()},
+                {QStringLiteral("path"), QString()},
+                {QStringLiteral("error"), tr("Track not found.")},
+            });
+            continue;
+        }
+        const QFileInfo fi(track.path);
+        if (fi.isSymLink()) {
+            failures.append(QVariantMap{
+                {QStringLiteral("trackId"), track.id},
+                {QStringLiteral("title"), track.title},
+                {QStringLiteral("path"), track.path},
+                {QStringLiteral("error"), tr("Refused to move a symbolic link to Trash.")},
+            });
+            continue;
+        }
+        if (!fi.exists()) {
+            failures.append(QVariantMap{
+                {QStringLiteral("trackId"), track.id},
+                {QStringLiteral("title"), track.title},
+                {QStringLiteral("path"), track.path},
+                {QStringLiteral("error"), tr("Audio file is missing.")},
+            });
+            continue;
+        }
+        if (!fi.isFile() || fi.canonicalFilePath() != track.path) {
+            failures.append(QVariantMap{
+                {QStringLiteral("trackId"), track.id},
+                {QStringLiteral("title"), track.title},
+                {QStringLiteral("path"), track.path},
+                {QStringLiteral("error"), tr("Audio file path changed or is not a regular file.")},
+            });
+            continue;
+        }
+        QString trashedPath;
+        if (!QFile::moveToTrash(track.path, &trashedPath)) {
+            failures.append(QVariantMap{
+                {QStringLiteral("trackId"), track.id},
+                {QStringLiteral("title"), track.title},
+                {QStringLiteral("path"), track.path},
+                {QStringLiteral("error"), tr("Could not move audio file to Trash.")},
+            });
+            continue;
+        }
+        succeededIds.append(track.id);
+    }
+
+    if (!succeededIds.isEmpty()) {
+        QString err;
+        if (!m_database.excludeTracks(succeededIds, &err)) {
+            setError(err);
+            report.insert(QStringLiteral("error"), err);
+            report.insert(QStringLiteral("failures"), failures);
+            report.insert(QStringLiteral("failedCount"), static_cast<int>(failures.size()));
+            return report;
+        }
+        if (!m_selectedAlbumTitle.isEmpty() && m_database.albumTracks(m_selectedAlbumTitle, m_selectedAlbumArtist).isEmpty())
+            closeAlbum();
+        if (!m_selectedArtistName.isEmpty() && m_database.artistTracks(m_selectedArtistName).isEmpty()
+            && m_database.artistAlbums(m_selectedArtistName).isEmpty())
+            closeArtist();
+        reloadLibrary();
+    }
+
+    const int okCount = static_cast<int>(succeededIds.size());
+    const int failCount = static_cast<int>(failures.size());
+    report.insert(QStringLiteral("ok"), failCount == 0 && okCount > 0);
+    report.insert(QStringLiteral("succeededCount"), okCount);
+    report.insert(QStringLiteral("failedCount"), failCount);
+    report.insert(QStringLiteral("failures"), failures);
+
+    if (failCount == 0 && okCount > 0) {
+        clearError();
+        setStatus(tr("Moved %Ln audio files to Trash and hid them from the library.", "", okCount));
+    } else if (okCount > 0 && failCount > 0) {
+        const QString msg = tr("Moved %1 files to Trash, but %2 could not be moved and stayed in the library.").arg(okCount).arg(failCount);
+        setError(msg);
+        report.insert(QStringLiteral("error"), msg);
+    } else {
+        const QString msg = tr("Could not move the selected audio files to Trash. No tracks were hidden.");
+        setError(msg);
+        report.insert(QStringLiteral("error"), msg);
+    }
+    return report;
+}
+
 void Backend::loadDuplicateReview() {
     if (m_duplicateReviewWatcher.isRunning())
         return;

@@ -24,6 +24,8 @@ Dialog {
     property bool trackInFavorites: false
     property bool trackInQueue: false
     property string previewError: ""
+    property bool moveToTrash: false
+    property var operationFailures: []
 
     readonly property bool isBulk: selectedTracks.length > 1
 
@@ -35,6 +37,8 @@ Dialog {
     property color mutedColor: theme.colors.muted
 
     function openForTrack(id) {
+        moveToTrash = false
+        operationFailures = []
         const info = backend.hideTrackPreview(id)
         if (!info || info.error) {
             previewError = info && info.error ? info.error : qsTr("Track not found.")
@@ -61,6 +65,8 @@ Dialog {
     }
 
     function openForTracks(ids) {
+        moveToTrash = false
+        operationFailures = []
         if (!ids || ids.length === 0) {
             openForTrack(0)
             return
@@ -217,12 +223,26 @@ Dialog {
             }
         }
 
+        CheckBox {
+            id: moveToTrashCheck
+            objectName: "moveToTrashCheckBox"
+            visible: dialog.selectedTracks.length > 0 && dialog.previewError === ""
+            checked: dialog.moveToTrash
+            text: dialog.isBulk
+                  ? qsTr("Also move audio files to Trash")
+                  : qsTr("Also move the audio file to Trash")
+            Accessible.name: text
+            onToggled: dialog.moveToTrash = checked
+        }
+
         Label {
             objectName: "hideTrackFileNotice"
-            text: qsTr("Your audio file will not be modified, moved, or deleted.")
+            text: dialog.moveToTrash
+                  ? qsTr("Selected audio files will be moved to your desktop Trash (reversible, never permanently deleted). If a file cannot be moved to Trash, that track stays in your library and is reported below.")
+                  : qsTr("Your audio file will not be modified, moved, or deleted.")
             font.pixelSize: 12
             font.bold: true
-            color: dialog.appForeground
+            color: dialog.moveToTrash ? dialog.appAccent : dialog.appForeground
             wrapMode: Text.WordWrap
             Layout.fillWidth: true
         }
@@ -256,6 +276,51 @@ Dialog {
             Layout.fillWidth: true
         }
 
+        ListView {
+            objectName: "hideTrackFailuresList"
+            visible: dialog.operationFailures.length > 0
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(130, dialog.operationFailures.length * 46)
+            clip: true
+            spacing: 4
+            model: dialog.operationFailures
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+            delegate: Rectangle {
+                required property var modelData
+                width: ListView.view.width
+                implicitHeight: failCol.implicitHeight + 10
+                radius: 6
+                color: dialog.surfaceColor
+                border.color: dialog.appAccent
+                border.width: 1
+
+                ColumnLayout {
+                    id: failCol
+                    anchors.fill: parent
+                    anchors.margins: 6
+                    spacing: 2
+
+                    Label {
+                        text: (modelData.title ? (modelData.title + ": ") : "") + (modelData.error || "")
+                        font.pixelSize: 11
+                        font.bold: true
+                        color: dialog.appForeground
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+                    Label {
+                        visible: Boolean(modelData.path)
+                        text: modelData.path || ""
+                        font.pixelSize: 10
+                        color: dialog.mutedColor
+                        wrapMode: Text.WrapAnywhere
+                        Layout.fillWidth: true
+                    }
+                }
+            }
+        }
+
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
@@ -265,7 +330,7 @@ Dialog {
             Button {
                 id: cancelButton
                 objectName: "hideTrackCancelButton"
-                text: qsTr("Cancel")
+                text: dialog.operationFailures.length > 0 ? qsTr("Close") : qsTr("Cancel")
                 Accessible.name: text
                 onClicked: dialog.close()
             }
@@ -275,19 +340,25 @@ Dialog {
                 objectName: "hideTrackConfirmButton"
                 highlighted: true
                 enabled: dialog.selectedTracks.length > 0 && dialog.previewError === "" && !backend.exclusionsBusy
-                text: dialog.isBulk
-                      ? qsTr("Hide %Ln tracks from library", "", dialog.selectedTracks.length)
-                      : qsTr("Hide from library")
+                text: dialog.moveToTrash
+                      ? (dialog.isBulk
+                         ? qsTr("Move %Ln files to Trash & hide", "", dialog.selectedTracks.length)
+                         : qsTr("Move to Trash & hide"))
+                      : (dialog.isBulk
+                         ? qsTr("Hide %Ln tracks from library", "", dialog.selectedTracks.length)
+                         : qsTr("Hide from library"))
                 Accessible.name: text
                 onClicked: {
-                    if (dialog.isBulk) {
-                        const ids = []
-                        for (let i = 0; i < dialog.selectedTracks.length; ++i)
-                            ids.push(dialog.selectedTracks[i].trackId)
-                        if (backend.hideTracksFromLibrary(ids))
-                            dialog.close()
-                    } else if (backend.hideTrackFromLibrary(dialog.trackId)) {
+                    const ids = []
+                    for (let i = 0; i < dialog.selectedTracks.length; ++i)
+                        ids.push(dialog.selectedTracks[i].trackId)
+                    const result = backend.removeTracksFromLibrary(ids, dialog.moveToTrash)
+                    if (result && result.ok) {
                         dialog.close()
+                    } else if (result) {
+                        dialog.operationFailures = result.failures || []
+                        if (result.error && dialog.operationFailures.length === 0)
+                            dialog.previewError = result.error
                     }
                 }
             }

@@ -4,53 +4,45 @@ This is a stopping-point guide for the next contributor or agent, not a request
 to begin a particular feature without the user's input. Start with the
 [product vision](VISION.md) and [prioritized roadmap](../ROADMAP.md).
 
-## Active work: duplicate review & sidebar hover fix (ready for in-app testing)
+## Active work: Library Management complete (merged on `main`)
 
-`feat/library-track-exclusions` (`662a051`) has been merged and pushed to
-`origin/main`. Current work is on `feat/library-duplicate-review` (branched
-from `662a051`), tested and installed to `~/.local` for in-app review.
-**Do not merge or push `feat/library-duplicate-review` without user
-authorization.**
+All planned slices of **Library Management & Safe Track Removal** are
+implemented, tested, merged on `main`, and pushed to `origin/main`:
 
-### What is implemented on `feat/library-duplicate-review`
-
-- **Collapsed/narrow sidebar hover overflow fix (`src/Main.qml`)**:
-  - Set `clip: true` and bound `Layout.minimumWidth`/`Layout.maximumWidth` to
-    `Layout.preferredWidth` on `librarySidebar`.
-  - Added `Layout.minimumWidth: 0` on `sidebarHeader`, `navItem`, the footer
-    `GridLayout`, and `addFolderSidebarBtn` so narrow window widths cannot force
-    `ColumnLayout` wider than the sidebar pane and overflow hover backgrounds
-    into the main content area.
-  - Centered collapsed nav icons and aligned collapsed footer buttons cleanly.
-- **Grouped duplicate review, opt-in SHA-256 verification & bulk library-only hide (`src/database.h`, `src/database.cpp`, `src/backend.h`, `src/backend.cpp`, `src/DuplicateReviewDialog.qml`, `src/Main.qml`, `src/i18n/en.json`, `src/i18n/da.json`)**:
-  - Off-UI-thread `loadDuplicateReview()` groups candidate duplicates by
-    case-insensitive `(title, artist)`, surfaces differentiating metadata
-    (album, duration, codec, bitrate, sample rate, file size, play count,
-    Favorites, playlist membership, canonical path), and proposes a transparent
-    keep suggestion (`lossless`, `bitrate`, `sample_rate`, `file_size`, `plays`,
-    or `earliest`) that the user can override per group.
-  - Opt-in, local, cancellable off-UI-thread verification (`verifyDuplicateGroup`,
-    `verifyAllDuplicates`, `cancelDuplicateVerification`) fast-rejects different
-    file sizes with zero disk reads and stream-hashes same-size files with
-    SHA-256, clearly distinguishing byte-identical copies from metadata-only
-    matches and missing files.
-  - Atomic bulk library-only hide (`Database::excludeTracks`,
-    `Backend::hideTracksFromLibrary`) with explicit confirmation, busy guards
-    (never interrupting scans/imports), preserved queue/playback/history, and
-    full restoration via **Hidden tracks**.
-  - Full EN/DA strings and automated tests for sidebar geometry at narrow and
-    collapsed widths, byte-identical vs metadata-only verification, atomic bulk
-    hide, and the full QML review dialog flow.
-
-### Previously merged on `main` (`662a051`)
-
-The reversible single-track library-hiding slice is merged on `main`
-(`662a051`). Read [library exclusions](LIBRARY_EXCLUSIONS.md) for the contract.
+- **Reversible library exclusions & Hidden tracks (`662a051`)**:
+  - Schema 17 `library_exclusions` table, full read-path exclusion audit across
+    library views, search, genres, recent/most-played/added, and all Home
+    shelves (filtered before grouping and limits) while preserving aggregate
+    listening metrics, queue, playback, playlists, and Favorites.
+  - Dedicated `HideTrackDialog.qml` and `HiddenTracksDialog.qml` with explicit
+    availability states (`available`, `missing_file`, `no_source`), unambiguous
+    `Hidden from library` badge in playlist/Favorites rows, and scan/import
+    busy guards.
+  - Fixed `windowLoadsScansPlaysAndAnswersTheKeyboard` intermittent EOS flake
+    by extending its WAV fixture from 1.0s to 15.0s.
+- **Grouped duplicate review, opt-in SHA-256 verification & sidebar hover fix (`e814a6a`)**:
+  - Fixed narrow/collapsed sidebar hover background overflow into the main
+    content pane (`clip: true`, width bounds, `Layout.minimumWidth: 0`).
+  - Off-UI-thread `loadDuplicateReview()` with differentiating metadata,
+    transparent keep suggestions, opt-in cancellable SHA-256 verification
+    (size fast-path before reading), and atomic bulk library-only hide.
+- **Library Management hub & multi-track hide (`c479fe4`)**:
+  - Dedicated `LibraryManagementDialog.qml` hub bringing together Split albums,
+    Duplicate review, and Hidden tracks without crowding normal listening, plus
+    multi-track hide from `TrackContextMenu.qml`.
+- **Optional reversible Desktop Trash with partial-failure handling**:
+  - Opt-in `Also move the audio file to Trash` checkbox (always unchecked by
+    default) in `HideTrackDialog.qml` and `DuplicateReviewDialog.qml`.
+  - Uses `QFile::moveToTrash` (never permanent deletion), refuses symlinks,
+    missing files, and path-change races, never silently hides a track whose
+    Trash move failed, preserves listening history/Favorites/playlists, and
+    surfaces per-track partial failures clearly.
 
 ### Verification and CI status
 
-- `./bin/build` and `./bin/test` pass 100% (`omelody_tests` + `home_recommendations_tests`)
-  with zero QML warnings.
+- `./bin/build` and `./bin/test` pass 100% (`omelody_tests` +
+  `home_recommendations_tests`) with zero QML warnings, including isolated
+  `XDG_DATA_HOME` Trash tests.
 
 ### GitHub cost guardrail
 

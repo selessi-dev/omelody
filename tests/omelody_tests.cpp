@@ -1754,6 +1754,126 @@ private slots:
         QCoreApplication::removeTranslator(&translator);
     }
 
+    void safeDesktopTrashHandlesSuccessSymlinksMissingAndPartialFailures() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString xdgData = dir.filePath("xdg-data");
+        const QString musicDir = dir.filePath("music");
+        QVERIFY(QDir().mkpath(xdgData));
+        QVERIFY(QDir().mkpath(musicDir));
+
+        const QByteArray prevXdg = qgetenv("XDG_DATA_HOME");
+        qputenv("XDG_DATA_HOME", xdgData.toUtf8());
+        auto restoreEnv = qScopeGuard([prevXdg] {
+            if (prevXdg.isEmpty())
+                qunsetenv("XDG_DATA_HOME");
+            else
+                qputenv("XDG_DATA_HOME", prevXdg);
+        });
+
+        const QString validPath = musicDir + "/valid.wav";
+        const QString missingPath = musicDir + "/missing.wav";
+        const QString targetPath = musicDir + "/real_target.wav";
+        const QString linkPath = musicDir + "/link.wav";
+        QVERIFY(writeSineWav(validPath, 440.0, 1.0));
+        QVERIFY(writeSineWav(missingPath, 520.0, 1.0));
+        QVERIFY(writeSineWav(targetPath, 660.0, 1.0));
+        QVERIFY(QFile::link(targetPath, linkPath));
+
+        qint64 idValid = 0, idMissing = 0, idLink = 0;
+        {
+            Database seed;
+            QString err;
+            QVERIFY2(seed.open(dir.filePath("data/omelody.sqlite3"), &err), qPrintable(err));
+            Track tValid, tMissing, tLink;
+            tValid.path = QFileInfo(validPath).canonicalFilePath(); tValid.title = "Valid";
+            tMissing.path = QFileInfo(missingPath).canonicalFilePath(); tMissing.title = "Missing";
+            tLink.path = linkPath; tLink.title = "Link";
+            QVERIFY2(seed.reconcileSource(musicDir, {tValid, tMissing, tLink}, &err).id > 0, qPrintable(err));
+            idValid = seed.trackByPath(tValid.path).id;
+            idMissing = seed.trackByPath(tMissing.path).id;
+            idLink = seed.trackByPath(tLink.path).id;
+            QVERIFY(seed.toggleFavorite(idValid, nullptr, &err));
+            qint64 histId = 0;
+            QVERIFY(seed.recordPlay(idValid, &err, &histId));
+            QVERIFY(seed.saveListeningTime(histId, 45000, &err));
+        }
+
+        // Remove missing.wav before requesting Trash so we exercise missing-file failure.
+        QVERIFY(QFile::remove(missingPath));
+
+        Backend backend(dir.filePath("data"), true /* fakeAudio */, false /* noMpris */);
+        QCOMPARE(backend.totalTrackCount(), 3);
+
+        // Partial failure: 1 valid moved to isolated Trash & hidden; missing + symlink refused & NOT hidden.
+        const QVariantMap result = backend.removeTracksFromLibrary(QVariantList{idValid, idMissing, idLink}, true);
+        QCOMPARE(result.value("ok").toBool(), false);
+        QCOMPARE(result.value("succeededCount").toInt(), 1);
+        QCOMPARE(result.value("failedCount").toInt(), 2);
+        QCOMPARE(result.value("failures").toList().size(), 2);
+
+        // Valid file was moved out of musicDir into isolated Trash, hidden, and retained favorites + history.
+        QVERIFY(!QFileInfo::exists(validPath));
+        QVERIFY(backend.isTrackHidden(idValid));
+        QCOMPARE(backend.favoritesModel()->rowCount(), 1);
+        QCOMPARE(backend.database().listeningStats().totalSeconds, 45);
+        QCOMPARE(backend.hiddenTrackCount(), 1);
+        QCOMPARE(backend.hiddenTracks().first().toMap().value("status").toString(), QString("missing_file"));
+
+        // Missing and symlink tracks were NOT silently hidden, and symlink target is untouched!
+        QVERIFY(!backend.isTrackHidden(idMissing));
+        QVERIFY(!backend.isTrackHidden(idLink));
+        QVERIFY(QFileInfo::exists(targetPath));
+        QVERIFY(QFileInfo(linkPath).isSymLink());
+
+        // Verify UI dialog defaults moveToTrash to false every time it opens and shows failures on error.
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        backend.completeOnboarding();
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        auto *hideDialog = window->findChild<QObject *>("hideTrackDialog");
+        QVERIFY(hideDialog);
+        QVERIFY(QMetaObject::invokeMethod(hideDialog, "openForTrack", Q_ARG(QVariant, idMissing)));
+        QTRY_VERIFY(hideDialog->property("opened").toBool());
+        auto *trashBox = item(window->contentItem(), "moveToTrashCheckBox");
+        QVERIFY(trashBox && !trashBox->property("checked").toBool());
+        trashBox->setProperty("checked", true);
+        hideDialog->setProperty("moveToTrash", true);
+        auto *confirmBtn = item(window->contentItem(), "hideTrackConfirmButton");
+        QVERIFY(confirmBtn);
+        QVERIFY(QMetaObject::invokeMethod(confirmBtn, "click"));
+        // Dialog stays open and lists the failure because missing.wav could not be moved to Trash.
+        QTRY_VERIFY(item(window->contentItem(), "hideTrackFailuresList")->isVisible());
+        QVERIFY(hideDialog->property("opened").toBool());
+        QVERIFY(!backend.isTrackHidden(idMissing));
+        QMetaObject::invokeMethod(hideDialog, "close");
+
+        // Reopening resets moveToTrash back to unchecked by default.
+        QVERIFY(QMetaObject::invokeMethod(hideDialog, "openForTrack", Q_ARG(QVariant, idMissing)));
+        QTRY_VERIFY(hideDialog->property("opened").toBool());
+        QVERIFY(!hideDialog->property("moveToTrash").toBool());
+        QVERIFY(!trashBox->property("checked").toBool());
+        QMetaObject::invokeMethod(hideDialog, "close");
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
     void sidebarHoverStaysInsidePaneAtNarrowAndCollapsedWidths() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());

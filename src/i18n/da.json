@@ -1,4 +1,22 @@
 {
+  "Refused to move a symbolic link to Trash.": "Afviste at flytte et symbolsk link til papirkurven.",
+  "Audio file is missing.": "Lydfilen mangler.",
+  "Audio file path changed or is not a regular file.": "Lydfilens sti er ændret eller er ikke en almindelig fil.",
+  "Could not move audio file to Trash.": "Kunne ikke flytte lydfilen til papirkurven.",
+  "Moved %Ln audio files to Trash and hid them from the library.": {
+    "one": "Flyttede %Ln lydfil til papirkurven og skjulte den fra biblioteket.",
+    "other": "Flyttede %Ln lydfiler til papirkurven og skjulte dem fra biblioteket."
+  },
+  "Moved %1 files to Trash, but %2 could not be moved and stayed in the library.": "Flyttede %1 filer til papirkurven, men %2 kunne ikke flyttes og forblev i biblioteket.",
+  "Could not move the selected audio files to Trash. No tracks were hidden.": "Kunne ikke flytte de valgte lydfiler til papirkurven. Ingen numre blev skjult.",
+  "Also move audio files to Trash": "Flyt også lydfilerne til papirkurven",
+  "Also move the audio file to Trash": "Flyt også lydfilen til papirkurven",
+  "Selected audio files will be moved to your desktop Trash (reversible, never permanently deleted). If a file cannot be moved to Trash, that track stays in your library and is reported below.": "Valgte lydfiler flyttes til papirkurven (kan fortrydes, slettes aldrig permanent). Hvis en fil ikke kan flyttes til papirkurven, forbliver nummeret i biblioteket og vises nedenfor.",
+  "Move %Ln files to Trash & hide": {
+    "one": "Flyt %Ln fil til papirkurven og skjul",
+    "other": "Flyt %Ln filer til papirkurven og skjul"
+  },
+  "Move to Trash & hide": "Flyt til papirkurven og skjul",
   "Manage library": "Administrer bibliotek",
   "Library management": "Biblioteksstyring",
   "Organize split albums, review duplicate candidates, and manage hidden tracks without interrupting playback or modifying your audio files unless you explicitly choose to.": "Organiser opdelte album, gennemgå mulige dubletter, og administrer skjulte numre uden at afbryde afspilningen eller ændre dine lydfiler, medmindre du selv vælger det.",

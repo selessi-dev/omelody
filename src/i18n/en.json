@@ -1,4 +1,22 @@
 {
+  "Refused to move a symbolic link to Trash.": "Refused to move a symbolic link to Trash.",
+  "Audio file is missing.": "Audio file is missing.",
+  "Audio file path changed or is not a regular file.": "Audio file path changed or is not a regular file.",
+  "Could not move audio file to Trash.": "Could not move audio file to Trash.",
+  "Moved %Ln audio files to Trash and hid them from the library.": {
+    "one": "Moved %Ln audio file to Trash and hid it from the library.",
+    "other": "Moved %Ln audio files to Trash and hid them from the library."
+  },
+  "Moved %1 files to Trash, but %2 could not be moved and stayed in the library.": "Moved %1 files to Trash, but %2 could not be moved and stayed in the library.",
+  "Could not move the selected audio files to Trash. No tracks were hidden.": "Could not move the selected audio files to Trash. No tracks were hidden.",
+  "Also move audio files to Trash": "Also move audio files to Trash",
+  "Also move the audio file to Trash": "Also move the audio file to Trash",
+  "Selected audio files will be moved to your desktop Trash (reversible, never permanently deleted). If a file cannot be moved to Trash, that track stays in your library and is reported below.": "Selected audio files will be moved to your desktop Trash (reversible, never permanently deleted). If a file cannot be moved to Trash, that track stays in your library and is reported below.",
+  "Move %Ln files to Trash & hide": {
+    "one": "Move %Ln file to Trash & hide",
+    "other": "Move %Ln files to Trash & hide"
+  },
+  "Move to Trash & hide": "Move to Trash & hide",
   "Manage library": "Manage library",
   "Library management": "Library management",
   "Organize split albums, review duplicate candidates, and manage hidden tracks without interrupting playback or modifying your audio files unless you explicitly choose to.": "Organize split albums, review duplicate candidates, and manage hidden tracks without interrupting playback or modifying your audio files unless you explicitly choose to.",
